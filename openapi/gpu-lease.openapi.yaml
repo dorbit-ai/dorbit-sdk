@@ -1,0 +1,263 @@
+openapi: 3.1.0
+info:
+  title: GPU Lease API
+  version: 0.3.0
+  description: Lease a GPU node against a Dorbit credit balance and access its isolated Linux runtime over SSH. All operations require a bearer key with the leases scope.
+servers:
+  - url: /compute/v1
+security:
+  - Bearer: []
+paths:
+  /leases/{lease_id}:
+    parameters:
+      - $ref: '#/components/parameters/LeaseId'
+    put:
+      operationId: ensureLease
+      summary: Create an immutable lease or recover the same lease on retry
+      description: >-
+        Choose one UUID per attempt. Admission reserves the maximum whole-node hourly USD
+        rate multiplied by the TTL in hours, in Dorbit wallet units (100 per USD).
+        The lease and hold commit together. Replaying the same specification returns the
+        existing lease, expiry and receipt. Clients must accept the current Dorbit terms.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/LeaseRequest'}
+            example:
+              gpu: {count: 1, min_vram_gib_per_gpu: 24}
+              max_hourly_usd: '0.50'
+              ttl_seconds: 1800
+      responses:
+        '201':
+          description: Lease recorded and queued for asynchronous procurement
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Lease'}
+        '200': {$ref: '#/components/responses/Current'}
+        '400':
+          description: Invalid request, unsupported hourly rate or TTL, or a lease budget outside the wallet range
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+        '402':
+          description: The wallet cannot cover the hold (insufficient_credits). After adding funds, retry the same UUID.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+        '403':
+          description: Missing leases scope or current terms acceptance
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+        '409':
+          description: UUID has a different specification (lease_spec_conflict), or a per-lease or daily spend limit was reached (lease_hold_cap_exceeded, spend_limit_reached)
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+        '410': {$ref: '#/components/responses/Gone'}
+        default: {$ref: '#/components/responses/Error'}
+    get:
+      operationId: getLease
+      summary: Read the current state and wallet receipt of a lease you own
+      responses:
+        '200': {$ref: '#/components/responses/Current'}
+        '410': {$ref: '#/components/responses/Gone'}
+        default: {$ref: '#/components/responses/Error'}
+  /leases/{lease_id}/access:
+    parameters:
+      - $ref: '#/components/parameters/LeaseId'
+    post:
+      operationId: issueAccess
+      summary: Obtain short-lived SSH access to the ready GPU environment
+      description: The bearer principal must own the lease. The certificate is bound to the submitted public key and this allocation. A repeat can issue a fresh certificate without creating a node.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [public_key]
+              properties:
+                public_key: {type: string, pattern: '^ssh-ed25519 [A-Za-z0-9+/=]+( .*)?$'}
+      responses:
+        '200':
+          description: SSH connection details for the current allocation, valid for at most five minutes and never beyond lease expiry
+          headers:
+            Cache-Control:
+              required: true
+              schema: {type: string, const: no-store}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Access'}
+        '409':
+          description: The lease is not ready or is being released
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+        default: {$ref: '#/components/responses/Error'}
+  /leases/{lease_id}/release:
+    parameters:
+      - $ref: '#/components/parameters/LeaseId'
+    post:
+      operationId: releaseLease
+      summary: Request cancellation of procurement or release of an allocation
+      description: Idempotent at every phase. A pending release is reconciled by the server even when the caller disconnects.
+      responses:
+        '202':
+          description: Release recorded and cleanup pending
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Lease'}
+        '200': {$ref: '#/components/responses/Current'}
+        '410': {$ref: '#/components/responses/Gone'}
+        default: {$ref: '#/components/responses/Error'}
+components:
+  securitySchemes:
+    Bearer:
+      type: http
+      scheme: bearer
+  parameters:
+    LeaseId:
+      name: lease_id
+      in: path
+      required: true
+      schema: {type: string, format: uuid}
+  responses:
+    Gone:
+      description: Lease details expired 30 days after termination. The UUID remains reserved for its owner.
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Error'}
+    Current:
+      description: Current lease state
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Lease'}
+    Error:
+      description: Request rejected. The response code identifies the cause and Retry-After may accompany a temporary failure.
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Error'}
+  schemas:
+    LeaseRequest:
+      type: object
+      additionalProperties: false
+      required: [gpu, max_hourly_usd, ttl_seconds]
+      dependentRequired: {registry_auth: [runtime_image]}
+      properties:
+        gpu:
+          type: object
+          additionalProperties: false
+          required: [count]
+          properties:
+            count: {type: integer, minimum: 1, description: Number of GPUs on one node}
+            models:
+              type: array
+              minItems: 1
+              uniqueItems: true
+              items: {type: string, minLength: 1}
+              description: Any listed canonical GPU model is acceptable. Omit to allow all supported models.
+              examples: [[A40_PCIE_48GB]]
+            min_vram_gib_per_gpu: {type: integer, minimum: 1}
+        min_disk_gib: {type: integer, minimum: 0, default: 0}
+        runtime_image:
+          type: string
+          maxLength: 512
+          pattern: '^.+@sha256:[0-9a-f]{64}$'
+          description: Optional Docker registry image for the SSH environment, pinned by digest. The image must start the Dorbit SSH runtime. Omit to use the Dorbit default.
+        registry_auth:
+          type: object
+          additionalProperties: false
+          required: [username, password]
+          description: Pull credentials for the registry named in runtime_image. Supplied on first admission and preserved on replay. Supported on Vast, RunPod, and Lambda.
+          properties:
+            username: {type: string, minLength: 1, maxLength: 512, pattern: '^[^:\x00-\x1f\x7f]+$'}
+            password: {type: string, minLength: 1, maxLength: 65536, pattern: '^[^\x00-\x1f\x7f]+$', writeOnly: true}
+        max_hourly_usd:
+          $ref: '#/components/schemas/Rate'
+        ttl_seconds:
+          type: integer
+          minimum: 1
+          description: Seconds from first admission until the server starts enforced release, including queue time
+    Rate:
+      type: string
+      pattern: '^(0|[1-9][0-9]*)(\.[0-9]+)?$'
+      description: USD per node-hour charged to the client, including compute markup. Decimal string.
+    Access:
+      type: object
+      required: [host, port, username, host_public_key, user_certificate, expires_at]
+      properties:
+        host: {type: string, minLength: 1}
+        port: {type: integer, minimum: 1, maximum: 65535}
+        username: {type: string, minLength: 1}
+        host_public_key: {type: string, description: OpenSSH host public key pinned by the client before connecting}
+        user_certificate: {type: string, description: OpenSSH user certificate for the submitted Ed25519 public key}
+        expires_at: {type: string, format: date-time}
+    Lease:
+      type: object
+      required: [id, state, expires_at, cleanup]
+      properties:
+        id: {type: string, format: uuid}
+        state: {type: string, enum: [queued, provisioning, ready, releasing, cleanup_blocked, released, failed]}
+        expires_at: {type: string, format: date-time}
+        cleanup: {type: string, enum: [not_required, pending, confirmed, unconfirmed]}
+        billing: {$ref: '#/components/schemas/BillingReceipt'}
+        allocation:
+          type: object
+          required: [gpu_model, gpu_count, hourly_usd]
+          properties:
+            gpu_model: {type: string}
+            gpu_count: {type: integer, minimum: 1}
+            hourly_usd: {$ref: '#/components/schemas/Rate'}
+        reason:
+          type: string
+          description: Stable machine-readable reason such as no_capacity, deadline_exceeded, node_lost or client_release
+      examples:
+        - id: 09e7b038-a2b2-5f1e-b024-a4b86dd21fcb
+          state: ready
+          expires_at: '2026-11-25T20:30:00Z'
+          cleanup: pending
+          allocation: {gpu_model: A40_PCIE_48GB, gpu_count: 1, hourly_usd: '0.40'}
+          billing:
+            status: held
+            held_credit_units: 25
+            charged_credit_units: null
+            refunded_credit_units: null
+            billed_seconds: null
+            ready_at: '2026-11-25T20:02:00Z'
+            cutoff_at: '2026-11-25T20:30:00Z'
+            settled_at: null
+            hourly_usd: '0.40'
+    BillingReceipt:
+      type: object
+      description: >-
+        Present for leases admitted under wallet billing. One credit is 100 wallet units
+        (1 USD). Charge only accessible time from READY to the earliest of release
+        request, expiry, or observed node loss. Round elapsed time up to the next multiple of 60 seconds
+        and price it at the frozen whole-node rate. Round wallet amounts to the nearest
+        unit, half up, with a one-unit minimum for a positive amount. The charge cannot
+        exceed the hold. A lease stopped before READY receives a full refund.
+      required: [status, held_credit_units, charged_credit_units, refunded_credit_units, billed_seconds, ready_at, cutoff_at, settled_at, hourly_usd]
+      properties:
+        status: {type: string, enum: [held, waived, settled], description: Waived denotes a billing-exempt account before settlement.}
+        held_credit_units: {type: integer, minimum: 0, description: Initial reservation in wallet units.}
+        charged_credit_units: {type: [integer, 'null'], minimum: 0, description: Portion of the hold used for this lease. Null until settlement.}
+        refunded_credit_units: {type: [integer, 'null'], minimum: 0, description: Unused units returned to the wallet. Null until settlement.}
+        billed_seconds: {type: [integer, 'null'], minimum: 0, multipleOf: 60, description: Accessible time rounded up to a whole minute. Null until settlement.}
+        ready_at: {type: [string, 'null'], format: date-time, description: First accessible READY publication. Null until reached.}
+        cutoff_at: {type: string, format: date-time, description: Initially the TTL deadline. An earlier release or observed loss shortens it.}
+        settled_at: {type: [string, 'null'], format: date-time, description: Timestamp of wallet settlement. Null while pending.}
+        hourly_usd: {type: [string, 'null'], pattern: '^(0|[1-9][0-9]*)(\.[0-9]+)?$', description: Frozen customer rate in USD per node-hour. Null before READY.}
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code: {type: string}
+            message: {type: string}
+            param: {type: [string, 'null']}

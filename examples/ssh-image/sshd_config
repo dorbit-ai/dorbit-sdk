@@ -1,0 +1,16 @@
+ListenAddress 127.0.0.1
+Port 2222
+HostKey /run/dorbit-compute/host
+PidFile /run/dorbit-compute/sshd.pid
+AllowUsers tenant
+AuthenticationMethods publickey
+AuthorizedKeysFile /etc/ssh/dorbit_tenant.pub
+PasswordAuthentication no
+KbdInteractiveAuthentication no
+PermitRootLogin no
+UsePAM no
+DisableForwarding yes
+PermitUserEnvironment no
+PermitUserRC no
+Subsystem sftp internal-sftp
+SetEnv PATH=/usr/local/nvidia/bin:/usr/local/cuda/bin:/usr/local/bin:/usr/bin:/bin LD_LIBRARY_PATH=/usr/local/nvidia/lib:/usr/local/nvidia/lib64

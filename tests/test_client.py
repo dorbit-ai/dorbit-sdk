@@ -1,0 +1,167 @@
+from dataclasses import asdict
+from datetime import UTC, datetime
+from uuid import uuid4
+
+import pytest
+
+from dorbit import Client, DorbitError, LeaseUnavailable, RegistryAuth
+
+REQUIREMENTS = {
+    "max_hourly_usd": "0.50",
+    "ttl_seconds": 600,
+    "gpu_count": 2,
+    "min_vram_gib_per_gpu": 24,
+    "models": ["B", "A"],
+    "runtime_image": "registry/worker@sha256:" + "f" * 64,
+}
+
+
+def test_from_env_defaults_to_dorbit_ai(monkeypatch):
+    monkeypatch.setenv("DORBIT_API_KEY", "test-key")
+    monkeypatch.delenv("DORBIT_COMPUTE_URL", raising=False)
+    assert Client.from_env().url == "https://dorbit.ai/api/compute/v1"
+
+
+def test_private_image_pull_credentials(api):
+    auth = RegistryAuth("pull-user", "example-token")
+    assert auth.password not in repr(auth)
+    lease = api.client.acquire(uuid4(), **REQUIREMENTS, registry_auth=auth)
+    assert api.client.acquire(lease.id, **REQUIREMENTS).id == lease.id
+    request, stored_lease = next(iter(api.leases.values()))
+    assert stored_lease["id"] == str(lease.id)
+    assert request["runtime_image"] == REQUIREMENTS["runtime_image"]
+    assert request["registry_auth"] == {"username": auth.username, "password": auth.password}
+    with pytest.raises(ValueError, match="runtime_image"):
+        api.client.acquire(uuid4(), max_hourly_usd="1", ttl_seconds=60, registry_auth=auth)
+
+
+def test_from_env_uses_configured_server(api, monkeypatch):
+    monkeypatch.setenv("DORBIT_API_KEY", api.key)
+    monkeypatch.setenv("DORBIT_COMPUTE_URL", api.url)
+    attempt = uuid4()
+    assert Client.from_env().acquire(attempt, **REQUIREMENTS).id == attempt
+
+
+def test_lost_response_replay_and_conflict(api):
+    attempt = uuid4()
+    api.drop_first_put = True
+    assert api.client.acquire(attempt, **REQUIREMENTS).id == attempt
+    lease = Client(api.url + "/compute/v1", api.key).acquire(
+        attempt,
+        **(REQUIREMENTS | {"models": ["A", "B"]}),
+        min_disk_gib=0,
+    )
+    assert lease.state == "queued"
+    assert len(api.leases) == 1 and [r[0] for r in api.requests] == ["PUT"] * 3
+    with pytest.raises(DorbitError) as exc:
+        api.client.acquire(attempt, **(REQUIREMENTS | {"gpu_count": 1}))
+    assert (exc.value.status, exc.value.code) == (409, "lease_spec_conflict")
+    api.expired_ids.add((api.key, str(attempt)))
+    with pytest.raises(DorbitError) as exc:
+        api.client.acquire(attempt, **REQUIREMENTS)
+    assert exc.value.status == 410
+
+
+def test_owner_visibility_and_cleanup(api):
+    attempt = uuid4()
+    lease = api.client.acquire(attempt, **REQUIREMENTS)
+    assert lease.billing is None
+    with pytest.raises(DorbitError) as exc, lease.connect():
+        pytest.fail()
+    assert exc.value.status == 409
+    other = Client(api.url, api.other_key)
+    for action in (other.get, other.release):
+        with pytest.raises(DorbitError) as exc:
+            action(attempt)
+        assert exc.value.status == 404
+    with pytest.raises(DorbitError) as exc:
+        Client(api.url, "invalid").get(attempt)
+    assert exc.value.status == 401
+    assert api.client.release(attempt).state == "releasing"
+    api.on_get = lambda lease: lease.update(state="released", cleanup="confirmed")
+    assert api.client.get(attempt).cleanup == "confirmed"
+    assert api.client.release(attempt).state == "released"
+
+
+@pytest.mark.parametrize(("status", "held_units"), [("held", 8), ("waived", 0)])
+def test_pending_billing_receipt_on_get_and_acquire_replay(api, status, held_units):
+    lease = api.client.acquire(uuid4(), **REQUIREMENTS)
+    receipt = {
+        "status": status,
+        "held_credit_units": held_units,
+        "charged_credit_units": None,
+        "refunded_credit_units": None,
+        "billed_seconds": None,
+        "ready_at": None,
+        "cutoff_at": lease.expires_at.isoformat(),
+        "settled_at": None,
+        "hourly_usd": None,
+    }
+    api.on_get = lambda record: record.update(billing=receipt)
+    billing = api.client.get(lease.id).billing
+    assert asdict(billing) == {**receipt, "cutoff_at": lease.expires_at}
+    assert api.client.acquire(lease.id, **REQUIREMENTS).billing == billing
+
+
+def test_settled_billing_receipt_on_get_and_release(api):
+    lease = api.client.acquire(uuid4(), **REQUIREMENTS)
+    ready = datetime(2026, 11, 25, 20, 0, tzinfo=UTC)
+    cutoff = ready.replace(minute=3)
+    settled = cutoff.replace(second=5)
+    receipt = {
+        "status": "settled",
+        "held_credit_units": 8,
+        "charged_credit_units": 2,
+        "refunded_credit_units": 6,
+        "billed_seconds": 180,
+        "ready_at": ready.isoformat(),
+        "cutoff_at": cutoff.isoformat(),
+        "settled_at": settled.isoformat(),
+        "hourly_usd": "0.40",
+    }
+    api.on_get = lambda record: record.update(
+        state="released", cleanup="confirmed", billing=receipt
+    )
+    billing = api.client.get(lease.id).billing
+    assert asdict(billing) == {
+        **receipt,
+        "ready_at": ready,
+        "cutoff_at": cutoff,
+        "settled_at": settled,
+    }
+    assert api.client.release(lease.id).billing == billing
+
+
+def test_context_releases_after_body_error(api):
+    api.on_get = lambda lease: lease.update(
+        state="ready",
+        allocation={"gpu_model": "A", "gpu_count": 2, "hourly_usd": "0.43"},
+    )
+    with (
+        pytest.raises(RuntimeError, match="user error"),
+        api.client.lease(**REQUIREMENTS, poll_interval=0.001) as lease,
+    ):
+        assert lease.allocation.hourly_usd == "0.43"
+        raise RuntimeError("user error")
+    assert api.requests[-1][2] == "release"
+
+
+def test_context_handles_failure_and_expiry_while_waiting(api):
+    api.on_get = lambda lease: lease.update(state="failed", reason="no_capacity")
+    with (
+        pytest.raises(LeaseUnavailable, match="no_capacity"),
+        api.client.lease(**REQUIREMENTS, poll_interval=0.001),
+    ):
+        pytest.fail()
+    api.on_get = lambda lease: lease.update(expires_at=datetime.now(UTC).isoformat())
+    with (
+        pytest.raises(TimeoutError),
+        api.client.lease(**REQUIREMENTS, poll_interval=0.001),
+    ):
+        pytest.fail()
+    assert api.requests[-1][2] == "release"
+
+
+def test_url_rejects_plaintext_bearer_off_loopback():
+    with pytest.raises(ValueError):
+        Client("http://dorbit.example", "api-key")
