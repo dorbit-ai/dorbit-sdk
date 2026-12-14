@@ -38,6 +38,7 @@ class API:
         self.requests = []
         self.expired_ids = set()
         self.drop_first_put = False
+        self.put_error = None
         self.on_get = lambda lease: None
         self.issue = None
 
@@ -65,6 +66,8 @@ class API:
                 operation["requestBody"]["content"]["application/json"]["schema"], data
             )
         if method == "PUT":
+            if self.put_error and not self.drop_first_put:
+                return self.put_error
             normalized = json.loads(json.dumps(data))
             normalized.setdefault("min_disk_gib", 0)
             if "models" in normalized["gpu"]:

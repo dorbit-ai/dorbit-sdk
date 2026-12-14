@@ -162,6 +162,41 @@ def test_context_handles_failure_and_expiry_while_waiting(api):
     assert api.requests[-1][2] == "release"
 
 
+def test_context_releases_when_replayed_acquire_is_refused(api):
+    # The first PUT creates the lease but its reply is lost, and the retry is
+    # rate limited. The lease exists, so it has to be released.
+    api.drop_first_put = True
+    api.put_error = 429, {"error": {"code": "rate_limited", "message": "Slow down"}}
+    with (
+        pytest.raises(DorbitError, match="rate_limited"),
+        api.client.lease(**REQUIREMENTS, poll_interval=0.001),
+    ):
+        pytest.fail()
+    lease_id = api.requests[0][1]
+    assert api.requests[-1][1:3] == (lease_id, "release")
+    assert api.leases[api.key, lease_id][1]["state"] == "releasing"
+
+
+def test_context_failed_acquire_without_lease_adds_no_note(api):
+    api.put_error = 429, {"error": {"code": "rate_limited", "message": "Slow down"}}
+    with (
+        pytest.raises(DorbitError) as exc,
+        api.client.lease(**REQUIREMENTS, poll_interval=0.001),
+    ):
+        pytest.fail()
+    assert api.requests[-1][2] == "release"
+    assert not getattr(exc.value, "__notes__", None)
+
+
+def test_context_rejects_bad_arguments_without_requests(api):
+    with (
+        pytest.raises(TypeError),
+        api.client.lease(**REQUIREMENTS | {"models": "A"}, poll_interval=0.001),
+    ):
+        pytest.fail()
+    assert api.requests == []
+
+
 def test_url_rejects_plaintext_bearer_off_loopback():
     with pytest.raises(ValueError):
         Client("http://dorbit.example", "api-key")

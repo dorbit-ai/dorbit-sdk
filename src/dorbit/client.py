@@ -169,11 +169,11 @@ class Client(ApiClient):
         lease_id = uuid4()
         try:
             lease = self.acquire(lease_id, **requirements)
-        except DorbitError as exc:
-            if exc.status >= 500:
-                self._release_after_error(lease_id, exc)
-            raise
+        except (TypeError, ValueError):
+            raise  # rejected by acquire() before anything was sent
         except BaseException as exc:
+            # Even a 4xx does not prove the lease was never created: the first
+            # PUT can commit and lose its reply, and the replay be refused.
             self._release_after_error(lease_id, exc)
             raise
         try:
@@ -198,6 +198,8 @@ class Client(ApiClient):
         try:
             self.release(lease_id)
         except Exception as cleanup_error:  # noqa: BLE001 - preserve the original exception
+            if isinstance(cleanup_error, DorbitError) and cleanup_error.status == 404:
+                return  # the lease was never created
             exc.add_note(
                 f"Release of {lease_id} could not be confirmed ({type(cleanup_error).__name__})"
             )
