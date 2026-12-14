@@ -122,6 +122,30 @@ class Client(ApiClient):
         registry_auth: RegistryAuth | None = None,
     ) -> Lease:
         """Create or recover one attempt. Reuse its UUID and requirements after a restart."""
+        body = self._lease_body(
+            max_hourly_usd=max_hourly_usd,
+            ttl_seconds=ttl_seconds,
+            gpu_count=gpu_count,
+            models=models,
+            min_vram_gib_per_gpu=min_vram_gib_per_gpu,
+            min_disk_gib=min_disk_gib,
+            runtime_image=runtime_image,
+            registry_auth=registry_auth,
+        )
+        return self._put_lease(lease_id, body)
+
+    @staticmethod
+    def _lease_body(
+        *,
+        max_hourly_usd,
+        ttl_seconds,
+        gpu_count=1,
+        models=None,
+        min_vram_gib_per_gpu=None,
+        min_disk_gib=None,
+        runtime_image=None,
+        registry_auth=None,
+    ):
         gpu = {"count": gpu_count}
         if models is not None:
             if isinstance(models, str):
@@ -142,6 +166,9 @@ class Client(ApiClient):
             if not runtime_image:
                 raise ValueError("Specify runtime_image when supplying registry_auth")
             body["registry_auth"] = {"username": registry_auth.username, "password": registry_auth.password}
+        return body
+
+    def _put_lease(self, lease_id, body) -> Lease:
         return self._lease_request("PUT", lease_id, {200, 201}, body=body)
 
     def get(self, lease_id: UUID | str) -> Lease:
@@ -166,17 +193,12 @@ class Client(ApiClient):
         """Wait for a ready lease and request release on exit, including on exceptions."""
         if poll_interval <= 0:
             raise ValueError("poll_interval must be positive")
+        body = self._lease_body(**requirements)
         lease_id = uuid4()
+        lease = None
         try:
-            lease = self.acquire(lease_id, **requirements)
-        except DorbitError as exc:
-            if exc.status >= 500:
-                self._release_after_error(lease_id, exc)
-            raise
-        except BaseException as exc:
-            self._release_after_error(lease_id, exc)
-            raise
-        try:
+            # A lost PUT reply can leave a live lease even if the retry gets a 4xx.
+            lease = self._put_lease(lease_id, body)
             while lease.state in {"queued", "provisioning"}:
                 remaining = (lease.expires_at - datetime.now(UTC)).total_seconds()
                 if remaining <= 0:
@@ -189,15 +211,21 @@ class Client(ApiClient):
                 raise LeaseUnavailable(lease)
             yield lease
         except BaseException as exc:
-            self._release_after_error(lease_id, exc)
+            self._release_after_error(lease_id, exc, missing_ok=lease is None)
             raise
         else:
             self.release(lease_id)
 
-    def _release_after_error(self, lease_id, exc):
+    def _release_after_error(self, lease_id, exc, *, missing_ok: bool):
         try:
             self.release(lease_id)
         except Exception as cleanup_error:  # noqa: BLE001 - preserve the original exception
+            if (
+                missing_ok
+                and isinstance(cleanup_error, DorbitError)
+                and cleanup_error.status == 404
+            ):
+                return
             exc.add_note(
                 f"Release of {lease_id} could not be confirmed ({type(cleanup_error).__name__})"
             )

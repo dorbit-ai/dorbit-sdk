@@ -2,6 +2,7 @@ from dataclasses import asdict
 from datetime import UTC, datetime
 from uuid import uuid4
 
+import httpx
 import pytest
 
 from dorbit import Client, DorbitError, LeaseUnavailable, RegistryAuth
@@ -160,6 +161,78 @@ def test_context_handles_failure_and_expiry_while_waiting(api):
     ):
         pytest.fail()
     assert api.requests[-1][2] == "release"
+
+
+def test_context_releases_when_replayed_acquire_is_refused(api):
+    # The first PUT creates the lease but its reply is lost, and the retry is
+    # rate limited. The lease exists, so it has to be released.
+    api.drop_first_put = True
+    api.put_error = 429, {"error": {"code": "rate_limited", "message": "Slow down"}}
+    with (
+        pytest.raises(DorbitError, match="rate_limited"),
+        api.client.lease(**REQUIREMENTS, poll_interval=0.001),
+    ):
+        pytest.fail()
+    lease_id = api.requests[0][1]
+    assert api.requests[-1][1:3] == (lease_id, "release")
+    assert api.leases[api.key, lease_id][1]["state"] == "releasing"
+
+
+@pytest.mark.parametrize("error", [ValueError, TypeError])
+def test_context_releases_after_invalid_acquire_response(api, monkeypatch, error):
+    request = httpx.request
+
+    def corrupt_reply(method, *args, **kwargs):
+        response = request(method, *args, **kwargs)
+        if method != "PUT":
+            return response
+        if error is ValueError:
+            return httpx.Response(201, content=b"{")
+        return httpx.Response(201, json={**response.json(), "expires_at": None})
+
+    monkeypatch.setattr(httpx, "request", corrupt_reply)
+    with pytest.raises(error), api.client.lease(**REQUIREMENTS):
+        pytest.fail()
+    lease_id = api.requests[0][1]
+    assert api.requests[-1][1:3] == (lease_id, "release")
+    assert api.leases[api.key, lease_id][1]["state"] == "releasing"
+
+
+def test_context_reports_missing_lease_after_successful_acquire(api):
+    api.on_get = lambda lease: lease.update(state="ready")
+    with (
+        pytest.raises(RuntimeError, match="user error") as exc,
+        api.client.lease(**REQUIREMENTS, poll_interval=0.001) as lease,
+    ):
+        del api.leases[api.key, str(lease.id)]
+        raise RuntimeError("user error")
+    assert str(lease.id) in exc.value.__notes__[0]
+
+
+def test_context_failed_acquire_without_lease_adds_no_note(api):
+    api.put_error = 429, {"error": {"code": "rate_limited", "message": "Slow down"}}
+    with (
+        pytest.raises(DorbitError) as exc,
+        api.client.lease(**REQUIREMENTS, poll_interval=0.001),
+    ):
+        pytest.fail()
+    assert api.requests[-1][2] == "release"
+    assert not getattr(exc.value, "__notes__", None)
+
+
+def test_context_rejects_bad_arguments_without_requests(api):
+    with (
+        pytest.raises(TypeError),
+        api.client.lease(**REQUIREMENTS | {"models": "A"}, poll_interval=0.001),
+    ):
+        pytest.fail()
+    bad_auth = REQUIREMENTS | {
+        "runtime_image": None,
+        "registry_auth": RegistryAuth("user", "token"),
+    }
+    with pytest.raises(ValueError, match="runtime_image"), api.client.lease(**bad_auth):
+        pytest.fail()
+    assert api.requests == []
 
 
 def test_url_rejects_plaintext_bearer_off_loopback():
