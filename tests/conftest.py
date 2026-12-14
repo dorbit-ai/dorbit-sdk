@@ -98,8 +98,7 @@ class API:
             return 404, {"error": {"code": "not_found", "message": "Unknown lease"}}
         lease = entry[1]
         if method == "GET":
-            self.on_get(lease)
-            return 200, lease
+            return self.on_get(lease) or (200, lease)
         if suffix == "release":
             if lease["state"] in {"released", "failed"}:
                 return 200, lease
