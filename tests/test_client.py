@@ -147,6 +147,23 @@ def test_context_releases_after_body_error(api):
     assert api.requests[-1][2] == "release"
 
 
+def test_context_keeps_waiting_through_temporary_errors(api):
+    errors = [(503, {"error": {"code": "unavailable", "message": "Try again"}})]
+
+    def on_get(lease):
+        if errors:
+            return errors.pop()
+        lease.update(
+            state="ready",
+            allocation={"gpu_model": "A", "gpu_count": 2, "hourly_usd": "0.43"},
+        )
+
+    api.on_get = on_get
+    with api.client.lease(**REQUIREMENTS, poll_interval=0.001) as lease:
+        assert lease.state == "ready"
+    assert [request[2] for request in api.requests].count("release") == 1
+
+
 def test_context_handles_failure_and_expiry_while_waiting(api):
     api.on_get = lambda lease: lease.update(state="failed", reason="no_capacity")
     with (

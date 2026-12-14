@@ -206,7 +206,12 @@ class Client(ApiClient):
                         f"Lease {lease_id} expired while waiting for readiness"
                     )
                 time.sleep(min(poll_interval, remaining))
-                lease = self.get(lease_id)
+                try:
+                    lease = self.get(lease_id)
+                except DorbitError as exc:
+                    # Temporary failures are retried until the lease expires.
+                    if exc.status not in {429, 502, 503, 504}:
+                        raise
             if lease.state != "ready":
                 raise LeaseUnavailable(lease)
             yield lease
