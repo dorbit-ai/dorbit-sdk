@@ -2,6 +2,8 @@
 
 Dorbit Compute SDK 0.2.0a6 · Python 3.11+ · HTTP API 0.7.0 · dev
 
+> **Unreleased changes.** Shared queues, GPU groups, 20 commands and four independent leases require a server with queue support. Install this SDK checkout to read logs for task indices 8–19. Check for `command_parallelism` in a standard preview response before using the new options.
+
 Use the Python SDK to submit GPU work to the Dorbit dev service and retrieve it later by UUID. This reference covers `Client.runs`, `Run` and SSH `Node`. Direct leases and inference endpoints have separate APIs.
 
 [Client and authentication](#client) · [Preview and submission](#submit) · [Arguments · preview and submit](#parameters) · [Commands and budget](#job) · [Placement and parallelism](#placement) · [Project, image and setup](#environment) · [Outputs and retention](#artifacts) · [State, cancellation and deletion](#control) · [Logs and live debugging](#logs) · [Files and checkpoints](#files) · [Quote · runs.preview()](#quote) · [Receipt · run.status() and run.wait()](#receipt) · [Recovery and errors](#recovery) · [HTTP endpoints](#http)
@@ -164,6 +166,27 @@ Choose `command` or `commands` and supply `expected_seconds`, `max_hourly_usd` a
 
 **Two independent controls.** With `max_parallel=1, max_launch_width=3` only one independent job runs at a time. Dorbit may try up to three Vast hosts concurrently for its lease. Only the selected host runs that job.
 
+### Queue five experiments on two GPUs
+
+```python
+job = dict(
+    project="./training",
+    commands=[["python", "train.py", "--seed", str(i)] for i in range(5)],
+    setup="python -m pip install -r requirements.txt",
+    outputs=["results/"],
+    gpu_count=2,
+    expected_seconds=300,
+    max_hourly_usd="3.00",
+    max_total_usd="5.00",
+)
+plan = client.runs.preview(**job)
+print(plan["command_parallelism"], plan["estimated_waves"])  # 2 3
+```
+
+One setup prepares the shared directory. Save each command's results under a distinct path such as `results/<seed>/`. Dorbit gives each command its original zero-based `DORBIT_TASK_INDEX`. The first two commands start on separate GPUs. Whichever GPU becomes free first takes command 2. Each command sees only its assigned GPU group through `CUDA_VISIBLE_DEVICES`. With four GPUs and `gpus_per_command=2`, each of the two workers can launch a two-GPU program.
+
+After reviewing the quote, `run = client.runs.submit(**job)` starts paid work. Use `run.logs(0, task=4)` for the fifth command and `run.outputs(0)` for the shared output directory. The 16 MiB output limit applies to the whole shared job. Setup runs once per host attempt. A nonzero exit fails the Run but other commands can still finish. Check `run.status()["items"][0]["tasks"]` and available partial outputs. A cancelled, expired or lost lease may leave commands unstarted or their outcome unknown. Check the receipt before resubmitting. The service does not replay an uncertain dispatch.
+
 <a id="job"></a>
 
 ## Commands and budget
@@ -171,8 +194,8 @@ Choose `command` or `commands` and supply `expected_seconds`, `max_hourly_usd` a
 | Argument | Type | Default | Behavior and limits |
 | --- | --- | --- | --- |
 | `command` | `str / list[str] / tuple` | — | One command. Pass literal arguments as a sequence. Only pass trusted strings, which run under `sh -ec`. Choose exactly one of `command` and `commands`. |
-| `commands` | `list / tuple` | — | 1–8 commands, each in the form above. Each argv has 1–128 strings of up to 8,192 characters each, without NUL. The executable must be nonempty. |
-| `expected_seconds` | `int` | **Required** | 1–86,400 seconds per job. Scheduling estimate. Check the quoted lease duration for the time available, including setup. |
+| `commands` | `list / tuple` | — | 1–20 commands, each in the form above. Each argv has 1–128 strings of up to 8,192 characters each, without NUL. The executable must be nonempty. |
+| `expected_seconds` | `int` | **Required** | 1–86,400 seconds per command. On one shared host, Dorbit multiplies this estimate by `estimated_waves` to reserve work time. Check the quoted lease duration for the time available, including setup. |
 | `max_hourly_usd` | `str` | **Required** | Maximum hourly rate for one lease, e.g. `"1.50"`. For a multi-GPU host budget for all GPUs together. |
 | `max_total_usd` | `str` | **Required** | Spending limit for the entire Run, including all jobs. Both USD limits take positive decimal strings with at most six integer digits and two decimal places. Allow for the lease reservation. |
 | `run_id` | `UUID / str` | `uuid4()` | `submit` only. Save a UUID before sending. Use the same ID and identical inputs and options to retry an interrupted submission. A new ID can start another paid Run. |
@@ -184,10 +207,11 @@ Choose `command` or `commands` and supply `expected_seconds`, `max_hourly_usd` a
 
 | Argument | Type | Default | Behavior and limits |
 | --- | --- | --- | --- |
-| `max_parallel` | `int` | `3` | 1–3 independent jobs at once in this Run. The budget may reduce actual concurrency. Use 1 to allow serial reuse of a compatible lease and setup. A separate Run ID cannot inherit that live environment. |
+| `max_parallel` | `int` | `3` | 1–4 independent jobs at once in this Run. The budget may reduce actual concurrency. Use 1 to allow serial reuse of a compatible lease and setup. A separate Run ID cannot inherit that live environment. |
 | `max_launch_width` | `int` | `None` | 1–3 simultaneous Vast startup candidates per new lease, capped by the server. Omit to use the server limit. A width of 1 still permits sequential replacements. |
-| `gpu_count` | `int` | `1` | 1–8 GPUs on one machine. With 1, each command is an independent job. With N > 1, provide one launcher or N commands sharing one setup and directory. Use distinct output paths. |
-| `startup_premium_pct` | `int / "fastest"` | Automatic | 0–1,000% premium over the lowest eligible job estimate to favor faster startup. Default 70 for ≤300 s, otherwise 5. `"fastest"` removes this relative limit. Absolute caps remain in force. |
+| `gpu_count` | `int` | `1` | 1–8 GPUs on one machine. With 1, each command is an independent job. With N > 1, one launcher can use all GPUs. Multiple commands share one setup, directory and lease. Each free GPU group takes the next queued command. Use distinct output paths. |
+| `gpus_per_command` | `int` | Automatic | GPUs per command on a shared host. Defaults to 1 for multiple commands. Must evenly divide `gpu_count`. Supply at least one command per GPU group to avoid paying for unused GPUs. A single launcher always gets all GPUs. |
+| `startup_premium_pct` | `int / "fastest"` | Automatic | 0–1,000% premium over the lowest eligible job estimate to favor faster startup. Default 70 for up to 300 seconds of estimated work per lease, otherwise 5. On a shared host this includes all estimated waves. `"fastest"` removes this relative limit. Absolute caps remain in force. |
 | `require_full_probe` | `bool / "consecutive"` | Automatic | Require a passing full host probe, or consecutive passes with `"consecutive"`. Defaults to `True` for `clouds=["vast"]` alone, otherwise `False`. |
 | `clouds` | `list[str]` | `[]` | Up to 3 providers from `vast`, `runpod`, `lambda`. Empty filters leave the choice open within available supply. |
 | `models` | `list[str]` | `[]` | Up to 32 distinct canonical GPU keys such as `RTX5090_PCIE_32GB`. |
@@ -452,6 +476,8 @@ Download `checkpoint_output` in verified 4 MiB chunks. The same resume and repla
 | `estimated_total_usd` `initial_hold_usd` | Estimate based on the leading offer across jobs without reuse, or `None`. For batches, reserved time for the next job increases the hold and lease lifetime. The estimate excludes that idle allowance. The initial hold is the reservation for the first lease. Final charges appear in `charged_usd`. |
 | `full_parallel_hold_usd` `all_fresh_hold_usd` | Reservation ceilings for requested concurrency and for every job using a fresh lease, respectively. |
 | `command_count` `jobs` `gpu_count` | Commands, independently scheduled jobs and GPUs per host. Multiple commands on a shared multi-GPU host form one job. |
+| `command_parallelism` `gpus_per_command` | Planned concurrent commands and GPU group size. `max_parallel` controls independent jobs. GPU groups control concurrency within a shared host. |
+| `estimated_waves` `expected_seconds_per_lease` | Number of groups assuming equal lengths, and expected work time used in the first lease quote. On a shared host this is the number of groups times `expected_seconds`. Startup, transfer and output collection are separate. |
 | `max_parallel` `budget_parallelism` `budget_limited` | Requested parallelism bounded by job count, affordable fresh leases at once and whether budget restricts parallelism. |
 | `launch_width` `lease_ttl_seconds` `reuse_estimate` | Planned launch width for a fresh lease, lease duration in seconds and potential reuse. `possible` depends on prior success and remaining lease time. |
 | `retry_scope` `recovery_pricing` `startup_price_basis` | `retry_scope="none"` disables host replacement. With Vast, a failed host can be excluded and the next lowest eligible price can rise. Absolute price limits still apply. |
@@ -465,6 +491,7 @@ Download `checkpoint_output` in verified 4 MiB chunks. The same resume and repla
 | `id` `state` `action` `reason` | UUID string, lifecycle state, recommended action and optional reason. See [recovery](#recovery) before repeating a command. |
 | `billing` `cleanup` `charged_usd` | Billing can be `not_started`, `potentially_billable` or `settled`. Confirm a terminal state, `cleanup="confirmed"` and `billing="settled"` before reporting a final cost. |
 | `items` | Per-job details. Use job `index` starting at 0. One shared multi-GPU job has index 0. Optional fields may arrive later or remain absent. |
+| `items[].tasks` | For a shared host, command results in submission order. Each entry includes `index` and `state`. Check `slot` (a zero-based GPU group), `exit_code`, `reason` and `command_duration_seconds` when present. Live samples can lag. If a final receipt is lost, `observed_only: true` marks provisional results and unfinished tasks become `unknown`. Check artifacts before retrying. |
 | `items[].choice` `items[].launch_width` `items[].retries` | Selected offer and probe history, startup width (0 for warm reuse) and recovery count. `recent_image_hint` signals past use. Cache hits are unverified. |
 | `items[].scheduling` `items[].warm` `items[].shared_setup_reused` | Scheduling decision, lease reuse and actual setup reuse. Inspect each separately. |
 | `reused_input_bytes` `items[].stage_seconds` | Bytes skipped between client and Dorbit, and seconds spent preparing data on the GPU host. |

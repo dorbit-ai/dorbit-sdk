@@ -960,11 +960,12 @@ components:
             maxItems: 128
             minItems: 1
             type: array
-          maxItems: 8
+          maxItems: 20
           minItems: 1
           title: Commands
           type: array
         expected_seconds:
+          description: Estimated work per command. Shared leases include all estimated waves.
           maximum: 86400
           minimum: 1
           title: Expected Seconds
@@ -1028,10 +1029,19 @@ components:
           minimum: 1
           title: Gpu Count
           type: integer
+        gpus_per_command:
+          anyOf:
+          - type: integer
+            minimum: 1
+            maximum: 8
+          - type: 'null'
+          default: null
+          description: GPUs per command on a shared host. Defaults to one per command, or all GPUs for a single launcher. Must divide gpu_count and provide at least one command per group.
+          title: Gpus Per Command
         max_parallel:
           default: 3
-          description: Limit independent simultaneous jobs. Does not change the number of startup candidates.
-          maximum: 3
+          description: Limit independent simultaneous jobs. Does not change shared-host slots or startup candidates.
+          maximum: 4
           minimum: 1
           title: Max Parallel
           type: integer
@@ -1362,6 +1372,20 @@ components:
           type:
           - number
           - 'null'
+        tasks:
+          type: array
+          description: Shared-host commands in submission order. Slot is a logical GPU group on this lease.
+          items:
+            type: object
+            required: [index, state]
+            properties:
+              index: {type: integer, minimum: 0, maximum: 19}
+              slot: {type: integer, minimum: 0, maximum: 7}
+              observed_only: {type: boolean, description: A progress sample without a final command receipt.}
+              state: {type: string, enum: [queued, running, completed, failed, not_started, unknown]}
+              exit_code: {type: integer}
+              reason: {type: string}
+              command_duration_seconds: {type: number}
         command_duration_seconds:
           type: number
           description: Longest task duration in this job, in seconds, excluding setup and input transfer.
@@ -1645,6 +1669,16 @@ components:
           type: integer
         command_count:
           type: integer
+        gpus_per_command: {type: integer, minimum: 1, maximum: 8}
+        command_parallelism:
+          type: integer
+          description: Maximum commands expected to run concurrently, accounting for the requested GPU groups and budget.
+        estimated_waves:
+          type: integer
+          description: Estimated consecutive groups for equal-length commands. Workers can refill independently.
+        expected_seconds_per_lease:
+          type: integer
+          description: Work duration used to price the initial lease, excluding startup, transfers and idle allowance.
         budget_parallelism:
           type: integer
         lease_ttl_seconds:

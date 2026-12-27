@@ -107,6 +107,16 @@ def _prepare(
         commands = [command]
     if not isinstance(commands, (list, tuple)) or not commands:
         raise TypeError("Pass a nonempty sequence for commands")
+    if len(commands) > 20:
+        raise ValueError("Use at most 20 commands per Run")
+    per_command = options.get("gpus_per_command")
+    count = options.get("gpu_count", 1)
+    if per_command is not None:
+        if (type(count) is not int or type(per_command) is not int
+                or not 1 <= per_command <= count <= 8 or count % per_command):
+            raise ValueError("gpus_per_command must divide gpu_count evenly")
+    if type(count) is int and len(commands) * (per_command or (count if len(commands) == 1 else 1)) < count:
+        raise ValueError("Too few commands to use this host. Reduce gpu_count or specify gpus_per_command")
     if (
         checkpoint_output is not None
         and options.get("gpu_count", 1) == 1
@@ -320,7 +330,7 @@ class Run:
             raise ValueError("Expected a zero-based job index")
         if stream not in ("stdout", "stderr"):
             raise ValueError("Choose stdout or stderr")
-        if type(task) is not int or not -1 <= task <= 7:
+        if type(task) is not int or not -1 <= task <= 19:
             raise ValueError("Choose -1 for setup or a zero-based task index")
         query = urlencode({"stream": stream, "task": task})
         row = self.client._request("GET", f"{self._path}/logs/{index}?{query}", {200})
@@ -346,7 +356,7 @@ class Run:
         data, truncated, _ = self._log_snapshot(index, stream, task)
         if truncated:
             warnings.warn(
-                f"Log truncated to the first 256 KiB. Check run.status()['items'][{index}].get('log_tail') for recent output.",
+                "Log truncated to the first 256 KiB. Save longer logs as output files.",
                 RuntimeWarning,
                 stacklevel=2,
             )
@@ -370,7 +380,7 @@ class Run:
                 )
             if truncated and not warned:
                 warnings.warn(
-                    f"Log truncated to the first 256 KiB. Check run.status()['items'][{index}].get('log_tail') for recent output.",
+                    "Log truncated to the first 256 KiB. Save longer logs as output files.",
                     RuntimeWarning,
                     stacklevel=2,
                 )

@@ -184,6 +184,8 @@ Use a fresh target under a trusted local directory. `download_outputs` verifies 
 
 `wait` retries transient polling failures, including HTTP 429, 502 and 503, within the local timeout. It never resubmits the job. A local timeout stops polling. To request a stop use `run.cancel()`. Wait for a terminal state and `cleanup="confirmed"` before treating the charge as final. An interrupted service worker can report `outcome_unknown`. Inspect the receipt and saved outputs before creating another run.
 
+For a longer sweep, [queue five experiments on two GPUs](MANAGED_RUNS_REFERENCE.md#queue-five-experiments-on-two-gpus). Each free GPU takes the next command. All five share one setup and working directory.
+
 ## Five common changes
 
 Reuse the client and the `job` above. Each call to `submit` with a different ID authorizes another paid run.
@@ -270,7 +272,7 @@ All copies of this dataset stop accepting new users immediately. Physical remova
 
 The service can reuse matching project files on the same account for up to 24 hours from the start of settlement. Calling `retire()` removes that Run's copy early. A different Run that already linked the same file keeps its own copy until its own cleanup. Reuse saves the upload to Dorbit. Transfer to a new GPU may still be needed. Keep a local source copy.
 
-The dev service accepts up to 8 commands, 128 input files (320 MiB total with `project`, 64 MiB for a bytes-only submission) and 64 output selectors. Each selector names a file or a directory ending in `/`. A job can return up to 512 files across those selectors, with a combined limit of 16 MiB. A file that would exceed the remaining allowance is skipped. A missing requested output prevents success. Up to 4 unfinished uploads and 8 queued or running requests per account are allowed, subject to shared capacity. Admission checks concurrent spending limits against available credit. Compute places its actual hold before provisioning. Pending cleanup may still consume credits.
+The dev service accepts up to 20 commands, 128 input files (320 MiB total with `project`, 64 MiB for a bytes-only submission) and 64 output selectors. Each selector names a file or a directory ending in `/`. A job can return up to 512 files across those selectors, with a combined limit of 16 MiB. A file that would exceed the remaining allowance is skipped. A missing requested output prevents success. Up to 4 unfinished uploads and 8 queued or running requests per account are allowed, subject to shared capacity. Admission checks concurrent spending limits against available credit. Compute places its actual hold before provisioning. Pending cleanup may still consume credits.
 
 Keep a local backup of the project and any generated inputs. Cached files may expire. Unsubmitted parts expire after an hour from creation. The server retains submitted project files and results for 24 hours from settlement start unless you retire the run earlier. Check `outputs_expire_at` and `expires_at` in Unix seconds. After downloading, call `run.retire()` to delete your settled results early. This is irreversible. The ID remains reserved. For a failed run, `action="retry_new_id"` means the service confirmed no command was dispatched. For `outcome_unknown`, check external side effects before authorizing new work. `cleanup_delayed` indicates operator attention is needed. `charged_usd` is the final Dorbit charge when `billing="settled"`.
 

@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Queue up to 20 commands on one multi-GPU host. Use `gpus_per_command` to group GPUs and check command concurrency and duration in preview. Requires server support.
+- Read logs for tasks 0–19 and inspect individual command results. Independent jobs can request up to four concurrent leases.
+
 ## 0.2.0a6
 
 - Explain blocked offers with the lowest observed hourly price when other placement constraints match. Preview never raises an hourly limit.

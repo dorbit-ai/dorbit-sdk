@@ -1185,3 +1185,34 @@ def test_requirements_path_suggests_removing_dot_prefix():
     for request in (runs.preview, runs.submit):
         with pytest.raises(ValueError, match="Remove the leading"):
             request(command=["python"], requirements="./requirements.txt")
+
+
+def test_shared_pool_keeps_submission_order_and_can_read_task_19(monkeypatch):
+    uid = uuid4()
+    calls = []
+
+    def wire(self, method, path, statuses, *, body=None):
+        calls.append(path)
+        if method == "POST":
+            assert path == "/runs/preview"
+            assert body["commands"] == commands
+            assert body["gpu_count"] == 4 and body["gpus_per_command"] == 2
+            return {"command_parallelism": 2, "estimated_waves": 10}
+        assert path == f"/runs/{uid}/logs/0?stream=stdout&task=19"
+        return {"size": 1, "truncated": False, "complete": True, "data": "YQ=="}
+
+    monkeypatch.setattr(Client, "_request", wire)
+    runs = Client("https://example.invalid", "fixture").runs
+    commands = [["python", "train.py", str(i)] for i in range(20)]
+    assert runs.preview(commands=commands, gpu_count=4, gpus_per_command=2)["estimated_waves"] == 10
+    assert runs.get(uid).logs(0, task=19) == "a"
+    with pytest.raises(ValueError):
+        runs.get(uid).logs(0, task=20)
+    with pytest.raises(ValueError):
+        runs.preview(commands=commands + [["extra"]])
+    with pytest.raises(ValueError, match="Too few commands"):
+        runs.preview(commands=commands[:3], gpu_count=4)
+    for group in (False, 0, 3, 4.0):
+        with pytest.raises(ValueError):
+            runs.preview(commands=commands, gpu_count=4, gpus_per_command=group)
+    assert len(calls) == 2
