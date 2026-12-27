@@ -1,6 +1,6 @@
 # Managed Runs API reference
 
-Dorbit Compute SDK 0.2.0a4 · Python 3.11+ · HTTP API 0.7.0 · dev
+Dorbit Compute SDK 0.2.0a5 · Python 3.11+ · HTTP API 0.7.0 · dev
 
 Use the Python SDK to submit GPU work to the Dorbit dev service and retrieve it later by UUID. This reference covers `Client.runs`, `Run` and SSH `Node`. Direct leases and inference endpoints have separate APIs.
 
@@ -150,9 +150,11 @@ A successful deletion response stops reuse immediately. An active job keeps its 
 
 **Eligibility and placement.** Ask your Dorbit contact to enable provider staging. Each volume belongs to one account and one dataset. On enabled accounts, set `staging=True` for each Run with `project`. Files of at least 1 MiB must together reach 32 MiB. Their relative paths, sizes and SHA-256 values must match within your account. A staging ID covers the matching set of large files across projects. Deleting the ID removes those copies for all projects in the account that share the set. Changes to smaller code files can reuse the same dataset. Debug sessions, secrets and registry credentials disable this optimization. Jobs on eligible Vast machines or RunPod Secure Cloud data centers can prefer an existing copy within price, hardware and location constraints. Another eligible location may retain a new copy after an ordinary transfer. Storage limits, eviction, busy volumes or unavailable capacity may prevent a hit. Use only non-sensitive inputs. Jobs on a mounted volume can read and modify it.
 
-**Lifetime and cost.** The selected copy's clock restarts on a verified write or hit. The new duration can shorten or extend it, even when the job is still running. A preview or a miss leaves other copies unchanged. `expires_at` and `last_used_at` are Unix seconds. Inventory includes `bytes`, `hits`, `in_use`, `storage_gb`, `monthly_usd`, `estimated_elapsed_usd` and `estimated_remaining_usd`. Values can be null during creation and cleanup. `unconfirmed` means the provider has yet to confirm an allocation. The preview's `staging` object estimates one retention period at the maximum allowed rate. There is no storage charge during this trial. `charged_usd` in the staging object is zero and compute billing is separate.
+**Lifetime and cost.** The selected copy's clock restarts on a verified write or hit. The new duration can shorten or extend it, even when the job is still running. A preview or a miss leaves other copies unchanged. `expires_at` and `last_used_at` are Unix seconds. Inventory includes `bytes`, `hits`, `in_use`, `storage_gb`, `monthly_usd`, `estimated_elapsed_usd` and `estimated_remaining_usd`. Values can be null during creation and cleanup. `unconfirmed` means the provider has yet to confirm an allocation. The preview's `staging` object estimates one retention period at the maximum allowed rate. A copy can stay attached beyond expiry until the Run finishes. The estimate covers the requested interval only. During this trial, `storage_billing="no_charge"` means storage is free and does not count toward `max_total_usd`. `charged_usd` in the staging object is zero and compute billing is separate.
 
-**Verify a hit.** `preview()["staging"]["available_copies"]` counts idle copies matching the dataset. Only `items[i]["cache_outcome"] == "hit"` confirms reuse. Other outcomes include `off`, `unavailable`, `seeded`, `seed_failed` and `restore_failed`. Compare `verified_cache_bytes`, `transferred_bytes` and `stage_seconds`. The optional `items[i]["staging"]` holds `staging_id`, `provider`, `expires_at`, `estimated_added_retention_usd` and `charged_usd`. The estimate counts only newly added time for that copy, using a 30-day month. Actual storage may last longer during active use or cleanup.
+**If no data is eligible.** The preview can include `staging.ineligible_reason`. Use a project (`project_required`) with enough large files (`below_size_threshold`), request access (`account_not_enabled`), or expect an ordinary transfer during debugging (`debug_session`). A preview omits credentials. Supplying secrets or registry credentials on submission disables staging. `unchecked` can include `image_runtime_compatibility` because resolving an image does not run its entrypoint or verify SSH access.
+
+**Verify a hit.** `preview()["staging"]["available_copies"]` counts idle copies matching the dataset and selected providers. It excludes RunPod when explicit country or region restrictions prevent mounting. The preferred location may have no eligible GPU. Only `items[i]["cache_outcome"] == "hit"` confirms reuse. Other outcomes include `off`, `unavailable`, `seeded`, `seed_failed` and `restore_failed`. Compare `verified_cache_bytes`, `transferred_bytes` and `stage_seconds`. The optional `items[i]["staging"]` holds `staging_id`, `provider`, `expires_at`, `estimated_added_retention_usd` and `charged_usd`. The estimate counts only newly added time for that copy, using a 30-day month. Actual storage may last longer during active use or cleanup.
 
 <a id="parameters"></a>
 
@@ -206,7 +208,7 @@ Choose `command` or `commands` and supply `expected_seconds`, `max_hourly_usd` a
 | `inputs` | `dict[str, bytes]` | `None` | Relative paths mapped to bytes. Without `project` the limit is 128 files and 64 MiB. Do not duplicate or overlap project paths. |
 | `image` | `str` | `None` | Public Docker Hub or GHCR tag, e.g. `dorbitai/run-base:pytorch-2.8.0-cu128-r2`. Resolved separately at preview and submit. Choose either this or `runtime_image`. |
 | `runtime_image` | `str` | `None` | Pin an image with `repository@sha256:` followed by 64 lowercase hex digits. Use a compatible Linux/amd64 image with the Dorbit SSH service. |
-| `requirements` | `str` | `None` | Relative file in the uploaded project or inputs. Runs `python -m pip install -r FILE`. Choose at most one of `requirements`, `setup` and `setup_command`. |
+| `requirements` | `str` | `None` | Relative file in the uploaded project or inputs. Missing or excluded files raise `ValueError` locally. Runs `python -m pip install -r FILE`. Choose at most one of `requirements`, `setup` and `setup_command`. |
 | `setup` | `str / list[str] / tuple` | `None` | Runs before training as a separate process within the lease. Same syntax as `command`. Use `env` for variables needed by both processes. |
 | `setup_command` | `list[str]` | `[]` | Raw setup argv, up to 128 arguments. |
 | `env` | `dict[str, str]` | `None` | Up to 32 non-secret pairs sent even on preview. Names match `[A-Za-z_][A-Za-z0-9_]{0,63}`. Avoid `DORBIT_*`, `CUDA_VISIBLE_DEVICES` and credential names or suffixes. Values ≤4,096 UTF-8 bytes without NUL. |
@@ -214,7 +216,7 @@ Choose `command` or `commands` and supply `expected_seconds`, `max_hourly_usd` a
 | `registry_auth` | `dict[str, str]` | `None` | Image pull credentials with `username` and `password`. Use a pinned image and short-lived repository-scoped read token. All startup candidates may read the image. Disables logs and SSH. |
 | `debug_seconds` | `int` | Off | 1–600. One command on one GPU without credentials. Enables SSH during execution and reserves extra **billable time on failure**. Success releases normally. |
 
-`.gitignore`, `.dorbitignore` and built-in safety rules affect project selection. Use `preview_files` to check. Use portable relative paths up to 256 characters with ASCII letters, digits and `._+/-`. Avoid empty, `.` or `..` components.
+`.gitignore`, `.dorbitignore` and built-in safety rules affect project selection. Use `preview_files` to check the selected files. Only rules in the selected project tree apply. Linked ignore files are rejected. Use portable relative paths up to 256 characters with ASCII letters, digits and `._+/-`. Avoid empty, `.` or `..` components.
 
 <a id="artifacts"></a>
 
@@ -446,12 +448,12 @@ Download `checkpoint_output` in verified 4 MiB chunks. The same resume and repla
 | `compatible` `admission_blocker` `wait_reason` | Check for matching offers and the reason a request might wait or be blocked. No capacity is reserved. |
 | `inventory_complete` `unchecked` | Coverage and checks still pending. An incomplete search cannot establish that no supply exists. |
 | `choices` `resolved_image` | Candidate provider, model, hourly rate, probe, image hint and estimated job cost when known. The resolved image digest can be used to pin a later submission. |
-| `estimated_total_usd` `initial_hold_usd` | Estimate based on the leading offer across jobs without reuse, or `None`. The initial hold is the reservation for the first lease. Final charges appear in `charged_usd`. |
+| `estimated_total_usd` `initial_hold_usd` | Estimate based on the leading offer across jobs without reuse, or `None`. For batches, reserved time for the next job increases the hold and lease lifetime. The estimate excludes that idle allowance. The initial hold is the reservation for the first lease. Final charges appear in `charged_usd`. |
 | `full_parallel_hold_usd` `all_fresh_hold_usd` | Reservation ceilings for requested concurrency and for every job using a fresh lease, respectively. |
 | `command_count` `jobs` `gpu_count` | Commands, independently scheduled jobs and GPUs per host. Multiple commands on a shared multi-GPU host form one job. |
 | `max_parallel` `budget_parallelism` `budget_limited` | Requested parallelism bounded by job count, affordable fresh leases at once and whether budget restricts parallelism. |
 | `launch_width` `lease_ttl_seconds` `reuse_estimate` | Planned launch width for a fresh lease, lease duration in seconds and potential reuse. `possible` depends on prior success and remaining lease time. |
-| `retry_scope` `recovery_pricing` `startup_price_basis` | A failed host can be excluded and the next lowest eligible price can rise. Absolute price limits still apply. |
+| `retry_scope` `recovery_pricing` `startup_price_basis` | `retry_scope="none"` disables host replacement. With Vast, a failed host can be excluded and the next lowest eligible price can rise. Absolute price limits still apply. |
 
 <a id="receipt"></a>
 
@@ -466,7 +468,10 @@ Download `checkpoint_output` in verified 4 MiB chunks. The same resume and repla
 | `items[].scheduling` `items[].warm` `items[].shared_setup_reused` | Scheduling decision, lease reuse and actual setup reuse. Inspect each separately. |
 | `reused_input_bytes` `items[].stage_seconds` | Bytes skipped between client and Dorbit, and seconds spent preparing data on the GPU host. |
 | `items[].ready_seconds` `items[].first_step_upper_seconds` `items[].first_step_done_upper_seconds` | Readiness and optional upper bounds for the first training step to start and finish. Readiness alone does not measure training start. |
-| `items[].setup_exit_code` `items[].exit_code` `items[].failure_stage` `items[].missing_outputs` | Check setup and command exit codes, failure stage and uncollected files independently. Failed jobs can have usable files. |
+| `lease_charges` | Settled compute charges by lease, in acquisition order. Each entry contains `charged_usd` and, when available, `billed_seconds` and `hourly_usd`. Jobs sharing a lease share one charge. Compute time from readiness to cutoff rounds up to full minutes. The charge is rounded to cents and capped by the hold. Use `charged_usd` for the final Run total. |
+| `items[].command_seconds` | Seconds from job start until command dispatch. Includes startup. |
+| `items[].command_duration_seconds` | Execution time on the GPU host excluding setup and transfer. Reports the longest task for concurrent commands on one host. May be absent before completion. |
+| `items[].setup_exit_code` `items[].exit_code` `items[].failure_stage` `items[].missing_outputs` | A setup that ran successfully reports zero. A reused setup does not run again. Check setup and command exit codes, failure stage and uncollected files independently. Failed jobs can have usable files. |
 | `logs_enabled` `workdir` `setup_workdir` `debug_until` | Log availability, project paths relative to the SSH home, and the failure inspection deadline in Unix seconds when applicable. |
 | `outputs_available` `outputs_expire_at` `checkpoint_output_available` `checkpoint_expires_at` | Check ordinary files and the separate final checkpoint against their own expiry times. Download before expiry or retirement. |
 

@@ -1359,7 +1359,11 @@ components:
           type:
           - number
           - 'null'
+        command_duration_seconds:
+          type: number
+          description: Longest task duration in this job, in seconds, excluding setup and input transfer.
         command_seconds:
+          description: Elapsed time until command dispatch, including GPU startup. Use command_duration_seconds for runtime.
           type:
           - number
           - 'null'
@@ -1512,6 +1516,15 @@ components:
           type: string
         setup_workdir:
           type: string
+        lease_charges:
+          type: array
+          description: Per-lease settlement. Jobs that share one lease have one combined charge.
+          items:
+            type: object
+            properties:
+              charged_usd: {type: string}
+              hourly_usd: {type: [string, 'null']}
+              billed_seconds: {type: [integer, 'null']}
         charged_usd:
           type:
           - string
@@ -1596,7 +1609,16 @@ components:
             available_copies: {type: integer}
             retention_seconds: {type: integer}
             storage_gb_per_copy: {type: integer}
-            estimated_retention_usd_per_copy_at_max_rate: {type: string}
+            estimated_retention_usd_per_copy_at_max_rate:
+              type: string
+              description: Illustrative price for one retention period at the maximum storage rate. Excludes any attachment beyond expiry.
+            ineligible_reason:
+              type: string
+              description: Present when the job cannot use provider staging. Check account access, project, minimum file sizes, debug mode and credentials.
+            storage_billing:
+              type: string
+              enum: [no_charge]
+              description: During the trial, storage estimates do not consume credits or count against max_total_usd.
             charged_usd: {type: string}
         startup_price_basis:
           type: string

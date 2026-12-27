@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.0a5
+
+- Retry transient errors on identical upload parts and explain unavailable job outputs. An account-wide staging delete is never replayed automatically.
+- Check that the requirements file is included before submitting a job. Use `setup` to install dependencies already in an image.
+- Fix Git-style re-inclusion of nested files. A linked ignore file now stops the upload. Review `runs.preview_files(project)` before sending a project.
+- Document batch estimates, per-lease charges, command durations and staging eligibility in the API reference.
+
 ## 0.2.0a4
 
 - Request temporary storage near the GPU with `staging=True` and choose its retention period. Inspect verified reuse and estimated storage cost on supported accounts.

@@ -27,6 +27,7 @@ from .ssh import Node, open_node
 _PART = 512 * 1024
 _LOG_LIMIT = 256 * 1024
 _CHECKPOINT_PART = 4 * 1024**2
+_UPLOAD_BACKOFF = (0.5, 1, 2)
 
 
 def _argv(command):
@@ -52,7 +53,7 @@ def _environment(env, secrets):
             or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]{0,63}", key)
             or key.startswith("DORBIT_")
             or key == "CUDA_VISIBLE_DEVICES"
-            or re.search(r"(?:^|_)(TOKEN|KEY|PASSWORD|SECRET)$", key, re.IGNORECASE)
+            or re.search(r"(?:^|_)(TOKEN|KEY|PASSWORD|SECRET|PASSWD|APIKEY|CREDENTIALS?)$", key, re.IGNORECASE)
             or key in secrets
             or not isinstance(value, str)
             or "\0" in value
@@ -151,6 +152,11 @@ def _prepare(
     if project is not None:
         inputs = snapshot(project, inputs)
         options["project"] = True
+    if requirements is not None and requirements not in (inputs or {}):
+        raise ValueError(
+            f"Missing requirements file {requirements!r}. Include it in project or inputs, "
+            "or use setup for a file already in the image."
+        )
     entries, chunks = [], []
     for path, data in sorted((inputs or {}).items()):
         if not isinstance(data, bytes):
@@ -167,9 +173,16 @@ def _upload(client, parts, uploaded=None):
         digest = hashlib.sha256(part).hexdigest()
         if uploaded and uploaded.get(path.rsplit("/", 1)[1]) == digest:
             return
-        saved = client._request(
-            "PUT", path, {200}, body={"data": base64.b64encode(part).decode("ascii")}
-        )
+        body = {"data": base64.b64encode(part).decode("ascii")}
+        # Replaying an identical part is safe. Other requests keep their own policy.
+        for delay in (*_UPLOAD_BACKOFF, None):
+            try:
+                saved = client._request("PUT", path, {200}, body=body)
+                break
+            except DorbitError as exc:
+                if delay is None or exc.status not in (408, 429, 502, 503, 504):
+                    raise
+            time.sleep(delay)
         if saved["sha256"] != digest:
             raise ValueError("Upload checksum mismatch")
 
@@ -380,13 +393,29 @@ class Run:
         with open_node(issue, self.client.timeout) as node:
             yield node
 
-    def outputs(self, index=0):
-        """Return verified bytes. No remote filename is written to local disk."""
+    def _item(self, index):
         if type(index) is not int or index < 0:
             raise ValueError("Expected a zero-based job index")
-        manifest = self.status()["items"][index].get("outputs")
+        receipt = self.status()
+        items = receipt.get("items") or []
+        state = receipt.get("state")
+        if index >= len(items):
+            raise self._unavailable(f"No job record at index {index}", state)
+        return items[index], state
+
+    def _unavailable(self, reason, state):
+        if state in ("completed", "failed", "cancelled"):
+            hint = "The run has ended. Inspect run.status() for errors and saved files."
+        else:
+            hint = "Call run.wait(), then try again."
+        return ValueError(f"{reason} (run {self.id}, state: {state}). {hint}")
+
+    def outputs(self, index=0):
+        """Return verified bytes. No remote filename is written to local disk."""
+        item, state = self._item(index)
+        manifest = item.get("outputs")
         if not manifest:
-            raise ValueError("No saved outputs for this job")
+            raise self._unavailable(f"No saved outputs for job {index}", state)
         data = self.client._request("GET", f"{self._path}/outputs/{index}", {200})[
             "files"
         ]
@@ -405,24 +434,23 @@ class Run:
 
     def download(self, name, target, *, index=0):
         """Resume an interrupted file into a caller-selected path, then atomically publish it."""
-        if type(index) is not int or index < 0:
-            raise ValueError("Expected a zero-based job index")
-        item = self.status()["items"][index]
+        item, state = self._item(index)
         checkpoint = item.get("checkpoint_output")
         if checkpoint and name == checkpoint["path"]:
             return self._download_checkpoint(checkpoint, target, index)
-        meta = item.get("outputs", {}).get(name)
+        meta = (item.get("outputs") or {}).get(name)
         if not meta:
-            raise ValueError("No saved output with that name")
+            raise self._unavailable(
+                f"No saved output named {name!r} for job {index}", state
+            )
         return self._download(name, target, meta, index, _PART)
 
     def download_checkpoint(self, target, *, index=0):
         """Resume and verify the separate final checkpoint without loading it into RAM."""
-        if type(index) is not int or index < 0:
-            raise ValueError("Expected a zero-based job index")
-        meta = self.status()["items"][index].get("checkpoint_output")
+        item, state = self._item(index)
+        meta = item.get("checkpoint_output")
         if not meta:
-            raise ValueError("No saved final checkpoint for this job")
+            raise self._unavailable(f"No saved final checkpoint for job {index}", state)
         return self._download_checkpoint(meta, target, index)
 
     def _download_checkpoint(self, meta, target, index):
@@ -525,7 +553,8 @@ class Runs:
 
     def clear_staging(self):
         """Revoke this account's provider copies. Physical deletion is asynchronous."""
-        return self._client._request("DELETE", "/runs/staging", {200})
+        # A transport retry could revoke copies created after the first request.
+        return self._client._request("DELETE", "/runs/staging", {200}, retry=False)
 
     def preview_files(self, project, *, inputs=None):
         """Inspect a project locally. Excluded directories are listed without traversal."""

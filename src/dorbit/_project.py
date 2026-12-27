@@ -3,6 +3,7 @@
 import os
 import re
 import stat
+import warnings
 from pathlib import Path
 
 from pathspec import GitIgnoreSpec
@@ -122,28 +123,58 @@ def _read(path, limit):
         return data
 
 
+def _entry_rules(lines):
+    """Match the entry being visited. The walk itself prunes ignored parents."""
+    # Pathspec normally propagates a directory match to every descendant.
+    # Tag the final component so !*/ only reopens directories, never their files.
+    # Colons cannot occur in portable project names.
+    for line in lines:
+        if not line.endswith("\\ "):
+            line = line.rstrip()
+        if line in ("", "/", "!") or line.startswith("#"):
+            continue
+        directory = line.endswith("/")
+        pattern = line.removesuffix("/")
+        if pattern.endswith("/**"):
+            pattern += "/*"
+        yield pattern + (":d" if directory else ":?")
+
+
 def _walk(folder, excluded, prefix="", rules=((), ())):
     # Explicit Dorbit rules take precedence over Git defaults at any depth.
     git, dorbit = rules
     for name in _IGNORE:
         path = folder / name
-        if not path.is_symlink() and path.is_file():
-            lines = _read(path, 1024 * 1024).decode("utf-8-sig").splitlines()
-            rule = (prefix, GitIgnoreSpec.from_lines(lines))
-            if name == ".gitignore":
-                git += (rule,)
-            else:
-                dorbit += (rule,)
+        try:
+            mode = path.lstat().st_mode
+        except FileNotFoundError:
+            continue
+        if not stat.S_ISREG(mode):
+            raise ValueError(f"Use a regular file for {name}, without symlinks")
+        lines = _read(path, 1024 * 1024).decode("utf-8-sig").splitlines()
+        rule = (prefix, GitIgnoreSpec.from_lines(_entry_rules(lines)))
+        if name == ".gitignore":
+            git += (rule,)
+        else:
+            dorbit += (rule,)
     for child in sorted(folder.iterdir()):
         mode = child.lstat().st_mode
         is_dir = stat.S_ISDIR(mode)
         name = prefix + child.name + ("/" if is_dir else "")
         if _private(child.name) or not (is_dir or stat.S_ISREG(mode)):
+            if excluded is None and stat.S_ISREG(mode) and child.suffix == ".py":
+                warnings.warn(
+                    "A Python file was excluded by the private filename rules. "
+                    "Check runs.preview_files(project) before submitting.",
+                    UserWarning,
+                    stacklevel=2,
+                )
             if excluded is not None:
                 excluded.append(name)
             continue
+        entry = prefix + child.name + (":d" if is_dir else ":f")
         for base, spec in reversed(git + dorbit):
-            ignored = spec.check_file(name[len(base) :]).include
+            ignored = spec.check_file(entry[len(base) :]).include
             if ignored is not None:
                 break
         else:

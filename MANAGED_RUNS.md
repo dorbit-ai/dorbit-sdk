@@ -42,6 +42,8 @@ Preview sends relative file names, sizes, SHA-256 digests and job settings. It s
 
 ### What gets sent
 
+Before uploading, inspect both lists from `runs.preview_files(job["project"])`. The selected folder is the root of the upload. Ignore files above it, global Git excludes and `.git/info/exclude` are outside this search. If you submit a subdirectory, put any required exclusions inside it. Linked ignore files are rejected. To send one file from `data/`, use `data/**` followed by `!data/config.json`. A rule excluding the directory itself prevents traversal.
+
 The SDK includes regular files below `project` and preserves their relative paths. It applies Git-style patterns from `.gitignore` then `.dorbitignore` at each level. Nested rules apply inside that directory. Dorbit rules take precedence over Git rules at any depth. A later `!` pattern can include a file again if its parent directory is included. For example, create `my-project/.dorbitignore` with these lines to keep earlier outputs and local data out of each upload.
 
 ```text
@@ -62,7 +64,7 @@ Use the public PyTorch base above or `dorbitai/run-base:mujoco-4.2.0-cu128-r2` f
 
 For a custom runtime, check the Python executable and PATH under the job account. The minimal SSH image provides `python3`. If the image has no `python` alias, pass `setup=["python3", "-m", "pip", "install", "-r", "requirements.txt"]` and use `python3` in your training command.
 
-The SDK turns `requirements="requirements.txt"` into `python -m pip install -r requirements.txt` on the GPU. Include the file in the project or send it with `inputs`. For custom installation steps, replace `requirements` with `setup="pip install -r requirements.txt && python prepare.py"`.
+The SDK turns `requirements="requirements.txt"` into `python -m pip install -r requirements.txt` on the GPU. Include the file in the project or send it with `inputs`. If the file is missing after applying exclusions, the SDK raises `ValueError` before sending a request. For custom installation steps, replace `requirements` with `setup="pip install -r requirements.txt && python prepare.py"`.
 
 A command or setup string runs under `sh -ec` on the GPU. Only use trusted shell strings. For literal arguments pass lists such as `command=["python", "train.py", "--label", "trial one"]` and `setup=["pip", "install", "-r", "requirements.txt"]`. The existing `setup_command` argument also accepts an argument list. Use one setup option. Setup runs in its own process, so an `export` there does not set variables for training. Keep heavy dependencies in the image. Setup consumes time within the same lease.
 
@@ -85,14 +87,16 @@ Run this block **once per intended run**. Save the ID outside the project. Exclu
 ```python
 from uuid import uuid4
 
-with Path("training-smoke.id").open("x") as f:
+ids = Path.home() / ".dorbit" / "run-ids"
+ids.mkdir(mode=0o700, parents=True, exist_ok=True)
+with (ids / "training-smoke.id").open("x") as f:
     f.write(str(uuid4()))
 ```
 
 **The next block authorizes spending.** If a response is lost, repeat only this block with the identical project and settings. Reuse the saved ID. A new ID authorizes a new paid run.
 
 ```python
-run_id = Path("training-smoke.id").read_text().strip()
+run_id = (Path.home() / ".dorbit" / "run-ids" / "training-smoke.id").read_text().strip()
 run = runs.submit(run_id=run_id, **job)
 print("Accepted", run.id)
 ```
@@ -162,7 +166,7 @@ On another device, create the same `runs` client with a key for the original acc
 ```python
 from pathlib import Path
 
-run = runs.get(Path("training-smoke.id").read_text().strip())
+run = runs.get((Path.home() / ".dorbit" / "run-ids" / "training-smoke.id").read_text().strip())
 print(run.status())
 try:
     receipt = run.wait(timeout=600)
@@ -225,8 +229,27 @@ On deployments with provider staging enabled, use this with a non-sensitive proj
 ```python
 request = dict(job, staging=True, staging_retention_seconds=3600)
 print(runs.preview(**request)["staging"])
-result = runs.submit(**request).wait()
-item = result["items"][0]
+```
+
+Before spending, save a new ID outside the project once for this experiment.
+
+```python
+from uuid import uuid4
+
+ids = Path.home() / ".dorbit" / "run-ids"
+ids.mkdir(mode=0o700, parents=True, exist_ok=True)
+with (ids / "staged-training.id").open("x") as f:
+    f.write(str(uuid4()))
+```
+
+**This step authorizes a paid Run.** On disconnect, recreate `runs` and `request` in the new process and repeat this step with the original ID and identical files and settings. If you already have acceptance, use `runs.get(staged_id).wait(timeout=3600)`.
+
+```python
+staged_id = (Path.home() / ".dorbit" / "run-ids" / "staged-training.id").read_text().strip()
+run = runs.submit(run_id=staged_id, **request)
+result = run.wait(timeout=3600)
+print(result["state"], result.get("action"))
+item = (result.get("items") or [{}])[0]
 print(item.get("cache_outcome"), item.get("verified_cache_bytes"))
 dataset_id = (item.get("staging") or {}).get("staging_id")
 if dataset_id:

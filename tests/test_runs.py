@@ -508,6 +508,7 @@ def test_debug_requirements_and_public_env_apply_to_preview_and_submit(monkeypat
         "command": "python train.py",
         "env": {"RUN_MODE": "synthetic", "PYTHONUNBUFFERED": "1"},
         "requirements": "deps/requirements.txt",
+        "inputs": {"deps/requirements.txt": b""},
         "debug_seconds": 120,
     }
     runs.preview(**job)
@@ -522,7 +523,7 @@ def test_debug_requirements_and_public_env_apply_to_preview_and_submit(monkeypat
         == {
             "commands": [["sh", "-ec", "python train.py"]],
             "env": job["env"],
-            "inputs": [],
+            "inputs": [{"path": "deps/requirements.txt", "size": 0, "sha256": hashlib.sha256(b"").hexdigest()}],
             "debug_seconds": 120,
             "setup_command": [
                 "python",
@@ -863,7 +864,9 @@ def test_submit_interrupted_before_reply_preserves_generated_run_id(monkeypatch)
 def test_provider_staging_and_account_cleanup(monkeypatch, tmp_path):
     requests = []
 
-    def request(self, method, path, statuses, *, body=None):
+    def request(self, method, path, statuses, *, body=None, retry=True):
+        if method == "DELETE":
+            assert not retry
         requests.append((method, path))
         if path == "/runs/staging":
             return {"copies": [], "charged_usd": "0.00"}
@@ -906,3 +909,272 @@ def test_delete_one_dataset_uses_a_uuid_and_does_not_clear_the_account(monkeypat
         runs.delete_staging("../staging")
     assert runs.delete_staging(uid) == {"copies": []}
     assert requests == [("DELETE", f"/runs/staging/{uid}")]
+
+
+def test_project_upload_retries_only_the_transient_part(monkeypatch, tmp_path):
+    from collections import Counter
+    from types import SimpleNamespace
+
+    import dorbit.runs as module
+    from dorbit import DorbitError
+
+    uid = uuid4()
+    block = 512 * 1024
+    data = b"a" * block + b"b" * block + b"tail"
+    (tmp_path / "data.bin").write_bytes(data)
+    errors = [DorbitError(status, "later", "later") for status in (503, 429)]
+    calls, sleeps = [], []
+    monkeypatch.setattr(module, "time", SimpleNamespace(sleep=sleeps.append))
+
+    def wire(self, method, path, statuses, *, body):
+        calls.append(path.removeprefix(f"/runs/{uid}"))
+        if path.endswith("/prepare"):
+            return {"missing": [body["inputs"][0]["sha256"]]}
+        if "/parts/" in path:
+            if path.endswith("/parts/1") and errors:
+                raise errors.pop(0)
+            part = base64.b64decode(body["data"])
+            return {"sha256": hashlib.sha256(part).hexdigest()}
+        return {"id": str(uid)}
+
+    monkeypatch.setattr(Client, "_request", wire)
+    Client("https://example.invalid", "fixture").runs.submit(
+        "true", run_id=uid, project=tmp_path
+    )
+    root = f"/files/{hashlib.sha256(data).hexdigest()}/parts/"
+    assert Counter(calls) == {
+        "/prepare": 1,
+        root + "0": 1,
+        root + "1": 3,
+        root + "2": 1,
+        "": 1,
+    }
+    assert calls[-1] == "" and sleeps == [0.5, 1]
+
+
+@pytest.mark.parametrize(
+    ("target", "status", "attempts"),
+    [
+        ("/parts/0", 503, 4),
+        ("/parts/0", 400, 1),
+        ("/parts/0", 409, 1),
+        ("/parts/0", 500, 1),
+        ("/prepare", 503, 1),
+        ("submit", 503, 1),
+    ],
+)
+def test_upload_retries_are_bounded_to_transient_part_errors(
+    monkeypatch, tmp_path, target, status, attempts
+):
+    from types import SimpleNamespace
+
+    import dorbit.runs as module
+    from dorbit import DorbitError
+
+    uid = uuid4()
+    (tmp_path / "train.py").write_bytes(b"code")
+    calls, sleeps = [], []
+    monkeypatch.setattr(module, "time", SimpleNamespace(sleep=sleeps.append))
+
+    def wire(self, method, path, statuses, *, body):
+        step = "submit" if path == f"/runs/{uid}" else path
+        calls.append(step)
+        if step.endswith(target):
+            raise DorbitError(status, "fixture", "fixture")
+        if step.endswith("/prepare"):
+            return {"missing": [body["inputs"][0]["sha256"]]}
+        return {"sha256": hashlib.sha256(b"code").hexdigest()}
+
+    monkeypatch.setattr(Client, "_request", wire)
+    with pytest.raises(DorbitError, match=str(status)):
+        Client("https://example.invalid", "fixture").runs.submit(
+            "true", run_id=uid, project=tmp_path
+        )
+    assert sum(step.endswith(target) for step in calls) == attempts
+    assert calls[-1].endswith(target)
+    assert sleeps == [0.5, 1, 2][: attempts - 1]
+
+
+_IGNORE_FIXTURE = (
+    "data/config.json",
+    "data/large.bin",
+    "data/sub/keep.txt",
+    "data/sub/meta.json",
+    "data/sub/weights.bin",
+    "train.py",
+)
+
+
+def _write_tree(root, files):
+    for name, text in files.items():
+        path = root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+
+
+@pytest.mark.parametrize(
+    ("ignores", "expected"),
+    [
+        ({"": "data/**\n!data/config.json\n"}, ["data/config.json", "train.py"]),
+        ({"": "*/**\n!data/config.json\n"}, ["data/config.json", "train.py"]),
+        # A file cannot be restored if its parent directory is excluded.
+        ({"": "data/\n!data/config.json\n"}, ["train.py"]),
+        ({"": "data/**\n!data/sub/keep.txt\n"}, ["train.py"]),
+        ({"": "*\n!data/\n!*.txt\n"}, []),
+        (
+            {"": "data/**\n!data/**/\n!data/**/*.json\n"},
+            ["data/config.json", "data/sub/meta.json", "train.py"],
+        ),
+        ({"": "data/**\n!data/sub/\n!*.txt\n"}, ["data/sub/keep.txt", "train.py"]),
+        ({"": "*\n!*/\n!*.json\n"}, ["data/config.json", "data/sub/meta.json"]),
+        # Restoring a directory does not restore files ignored by another rule.
+        (
+            {"": "*.bin\n", "data/": "!sub/\n"},
+            [
+                "data/config.json",
+                "data/sub/keep.txt",
+                "data/sub/meta.json",
+                "train.py",
+            ],
+        ),
+    ],
+)
+def test_project_gitignore_matches_git(tmp_path, ignores, expected):
+    import os
+    import shutil
+    import subprocess
+
+    _write_tree(tmp_path, dict.fromkeys(_IGNORE_FIXTURE, "fixture"))
+    rules = {folder + ".gitignore": text for folder, text in ignores.items()}
+    _write_tree(tmp_path, rules)
+    runs = Client("https://example.invalid", "fixture").runs
+    assert runs.preview_files(tmp_path)["included"] == expected
+
+    git = shutil.which("git")
+    if git is None:
+        return
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    env |= {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
+
+    def run_git(*args):
+        return subprocess.run(
+            [git, *args], cwd=tmp_path, env=env, check=True, capture_output=True
+        ).stdout.decode()
+
+    run_git("init", "-q")
+    listed = run_git("ls-files", "-z", "-o", "--exclude-per-directory=.gitignore")
+    assert sorted(set(listed.split("\0")) - {"", *rules}) == expected
+
+
+@pytest.mark.parametrize(
+    ("dorbit", "expected"),
+    [
+        ("", ["train.py"]),
+        ("!data/config.json\n", ["data/config.json", "train.py"]),
+        ("!data/\n", ["train.py"]),
+        ("!data/**\n", list(_IGNORE_FIXTURE)),
+        (
+            "!data/**\n*.bin\n",
+            [
+                "data/config.json",
+                "data/sub/keep.txt",
+                "data/sub/meta.json",
+                "train.py",
+            ],
+        ),
+    ],
+)
+def test_dorbitignore_restores_git_exclusions_but_never_private_files(
+    tmp_path, dorbit, expected
+):
+    private = ["data/.env", "data/sub/api_key.json", "data/sub/id_rsa"]
+    _write_tree(tmp_path, dict.fromkeys([*_IGNORE_FIXTURE, *private], "fixture"))
+    _write_tree(
+        tmp_path,
+        {
+            ".gitignore": "data/**\n*.bin\n",
+            ".dorbitignore": dorbit + "".join(f"!{name}\n" for name in private),
+        },
+    )
+    runs = Client("https://example.invalid", "fixture").runs
+    assert runs.preview_files(tmp_path)["included"] == expected
+
+
+@pytest.mark.parametrize(
+    ("state", "items", "hint"),
+    [
+        ("queued", [], "run.wait"),
+        ("running", [{}], "run.wait"),
+        ("cancelled", [], "run.status"),
+        ("failed", [{"outputs": None}], "run.status"),
+    ],
+)
+def test_unavailable_outputs_explain_the_run_state(
+    monkeypatch, tmp_path, state, items, hint
+):
+    uid = uuid4()
+
+    def wire(self, method, path, statuses):
+        assert (method, path) == ("GET", f"/runs/{uid}")
+        return {"id": str(uid), "state": state, "items": items}
+
+    monkeypatch.setattr(Client, "_request", wire)
+    run = Client("https://example.invalid", "fixture").runs.get(uid)
+    for request in (
+        run.outputs,
+        lambda: run.download("model.pt", tmp_path / "file"),
+        lambda: run.download_checkpoint(tmp_path / "checkpoint"),
+        lambda: run.download_outputs(tmp_path / "directory"),
+    ):
+        with pytest.raises(ValueError) as caught:
+            request()
+        message = str(caught.value)
+        assert str(uid) in message and state in message and hint in message
+    assert not list(tmp_path.iterdir())
+
+@pytest.mark.parametrize("method", ["preview", "submit"])
+def test_requirements_must_be_present_after_exclusions(tmp_path, monkeypatch, method):
+    runs = Client("https://example.invalid", "fixture").runs
+    monkeypatch.setattr(Client, "_request", lambda *a, **kw: pytest.fail("unexpected HTTP"))
+    (tmp_path / "train.py").write_text("pass")
+    (tmp_path / "deps.txt").write_text("torch")
+    (tmp_path / ".dorbitignore").write_text("deps.txt")
+    for opts in ({"project": tmp_path}, {"inputs": {"train.py": b"pass"}}, {}):
+        with pytest.raises(ValueError, match="Missing requirements file"):
+            getattr(runs, method)(command="python train.py", requirements="deps.txt", **opts)
+
+
+@pytest.mark.parametrize("name", [".gitignore", ".dorbitignore"])
+def test_ignore_link_never_silently_disables_exclusions(name, tmp_path):
+    project = tmp_path / "train"
+    project.mkdir()
+    rules = tmp_path / "rules"
+    rules.write_text("local")
+    (project / name).symlink_to(rules)
+    (project / "local").write_bytes(b"local")
+    runs = Client("https://example.invalid", "fixture").runs
+    with pytest.raises(ValueError, match="regular file"):
+        runs.preview_files(project)
+
+
+@pytest.mark.parametrize("name", ["MY_APIKEY", "DB_PASSWD", "SERVICE_CREDENTIALS"])
+def test_credential_like_env_rejected_before_preview(monkeypatch, name):
+    runs = Client("https://example.invalid", "fixture").runs
+    monkeypatch.setattr(Client, "_request", lambda *a, **k: pytest.fail("unexpected HTTP"))
+    with pytest.raises(ValueError, match="environment"):
+        runs.preview(command="true", env={name: "test"})
+
+
+def test_private_python_source_skipped_with_local_warning(monkeypatch, tmp_path):
+    runs = Client("https://example.invalid", "fixture").runs
+    (tmp_path / "train.py").write_text("import tokens")
+    (tmp_path / "tokens.py").write_bytes(b"omitted")
+    assert "tokens.py" in runs.preview_files(tmp_path)["excluded"]
+
+    def request(self, method, path, statuses, *, body):
+        assert [entry["path"] for entry in body["inputs"]] == ["train.py"]
+        return {"dry_run": True}
+
+    monkeypatch.setattr(Client, "_request", request)
+    with pytest.warns(UserWarning, match="preview_files"):
+        runs.preview(command="python train.py", project=tmp_path)
