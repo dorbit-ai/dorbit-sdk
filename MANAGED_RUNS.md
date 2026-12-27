@@ -1,6 +1,6 @@
 # Run a GPU command after you disconnect
 
-[Managed Runs API reference](MANAGED_RUNS_REFERENCE.md) · [日本語リファレンス](MANAGED_RUNS_REFERENCE.ja.md)
+[Managed Runs API reference](MANAGED_RUNS_REFERENCE.md)
 
 Follow the [dev account and key setup](README.md#get-an-api-key) first. These commands use the dev service. Set `DORBIT_API_KEY` in your secret manager with the `leases` scope. Use synthetic data and a trusted GPU image. The Dorbit service receives the job commands and input files and sends them to the selected GPU runtime. Keep secrets out of command arguments, logs, and inputs.
 

@@ -1,6 +1,6 @@
 # Managed Runs API reference
 
-Dorbit Compute SDK 0.2.0a2 · Python 3.11+ · HTTP API 0.7.0 · dev · [日本語](MANAGED_RUNS_REFERENCE.ja.md)
+Dorbit Compute SDK 0.2.0a3 · Python 3.11+ · HTTP API 0.7.0 · dev
 
 Use the Python SDK to submit GPU work to the Dorbit dev service and retrieve it later by UUID. This reference covers `Client.runs`, `Run` and SSH `Node`. Direct leases and inference endpoints have separate APIs.
 

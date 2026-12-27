@@ -587,7 +587,7 @@ def test_logs_snapshot_setup_and_follow_utf8_deltas(monkeypatch):
     from dorbit import DorbitError
 
     uid = uuid4()
-    text = "start\n完了\n"
+    text = "start\n✓ done\n"
     prefix = text.encode()[:7]
     replies = [
         (b"setup", True, False),
@@ -623,7 +623,7 @@ def test_logs_snapshot_setup_and_follow_utf8_deltas(monkeypatch):
     run = Client("https://example.invalid", "fixture").runs.get(uid)
     assert run.logs(2, stream="stderr", task=-1) == "setup"
     with pytest.warns(RuntimeWarning, match="truncated") as recorded:
-        assert list(run.follow_logs(task=1, interval=1)) == ["start\n", "完了\n"]
+        assert list(run.follow_logs(task=1, interval=1)) == ["start\n", "✓ done\n"]
     assert len(recorded) == 1
     assert len(calls) == 7 and sleeps == [1] * 5
 
@@ -747,7 +747,7 @@ def test_local_preview_lists_exclusions_without_transmitting_them(
     assert "excluded" not in sent
 
 
-@pytest.mark.parametrize("bad_path", ["not allowed.py", "日本語.py"])
+@pytest.mark.parametrize("bad_path", ["not allowed.py", "μm.py"])
 def test_local_preview_invalid_filename_identifies_the_path(tmp_path, bad_path):
     (tmp_path / bad_path).touch()
     runs = Client("https://example.invalid", "test").runs

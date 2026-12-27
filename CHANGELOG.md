@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.0a3
+
+- The Managed Runs guide and API reference now ship in English only. The Python and HTTP APIs are unchanged.
+
 ## 0.2.0a2
 
 - Submit a GPU job or a group of commands through `Client.runs`. Managed Runs is available to invited users on the development API.

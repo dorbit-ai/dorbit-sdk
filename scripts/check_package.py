@@ -15,7 +15,6 @@ SOURCE_FILES = {
     "CONTRIBUTING.md",
     "LICENSE",
     "MANAGED_RUNS.md",
-    "MANAGED_RUNS_REFERENCE.ja.md",
     "MANAGED_RUNS_REFERENCE.md",
     "README.md",
     "SECURITY.md",
