@@ -228,16 +228,17 @@ print(runs.preview(**request)["staging"])
 result = runs.submit(**request).wait()
 item = result["items"][0]
 print(item.get("cache_outcome"), item.get("verified_cache_bytes"))
-if item.get("staging"):
-    dataset_id = item["staging"]["staging_id"]
+dataset_id = (item.get("staging") or {}).get("staging_id")
+if dataset_id:
     print(dataset_id, item["staging"]["expires_at"])
 ```
 
 To remove just this dataset before its hour is up, use its saved ID. You can also find the ID later with `runs.list_staging()`.
 
 ```python
-pending = runs.delete_staging(dataset_id)
-print(pending["copies"])
+if dataset_id:
+    pending = runs.delete_staging(dataset_id)
+    print(pending["copies"])
 ```
 
 All copies of this dataset stop accepting new users immediately. Physical removal follows GPU cleanup. Other datasets stay available. See [provider staging](MANAGED_RUNS_REFERENCE.md#provider-staging) for eligibility, eviction, costs and the separate lifetime of ordinary uploads.
