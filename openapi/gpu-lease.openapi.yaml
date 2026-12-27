@@ -1386,7 +1386,8 @@ components:
         retries:
           type: integer
         cache_outcome:
-          enum: [off, unavailable, seeded, seed_failed, hit, restore_failed]
+          type: string
+          enum: ["off", unavailable, seeded, seed_failed, hit, restore_failed]
         verified_cache_bytes: {type: integer}
         restore_seconds: {type: number}
         upload_seconds: {type: number}

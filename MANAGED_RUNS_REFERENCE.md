@@ -1,6 +1,6 @@
 # Managed Runs API reference
 
-Dorbit Compute SDK 0.2.0a3 · Python 3.11+ · HTTP API 0.7.0 · dev
+Dorbit Compute SDK 0.2.0a4 · Python 3.11+ · HTTP API 0.7.0 · dev
 
 Use the Python SDK to submit GPU work to the Dorbit dev service and retrieve it later by UUID. This reference covers `Client.runs`, `Run` and SSH `Node`. Direct leases and inference endpoints have separate APIs.
 
@@ -53,7 +53,7 @@ The following call obtains an estimate only. The three budget and runtime argume
 ```python
 quote = runs.preview(
     command=["python", "-m", "torch.utils.collect_env"],
-    image="dorbitai/run-base:pytorch-2.8.0-cu128-r1",
+    image="dorbitai/run-base:pytorch-2.8.0-cu128-r2",
     expected_seconds=300,
     max_hourly_usd="1.50",
     max_total_usd="0.80",
@@ -146,6 +146,8 @@ for copy in copies:
 
 A successful deletion response stops reuse immediately. An active job keeps its current workspace. Remote cleanup waits for the GPU to detach and may take longer during an outage. Poll `list_staging()` until the ID disappears. Retrying a deletion by ID cannot remove a fresh generation of the same dataset. Deletion applies only to provider copies. The ordinary project upload, outputs and checkpoints have independent lifetimes. Retiring a Run leaves its reusable provider copies intact.
 
+**Runtime.** For a writable staging mount, use the `r2` training bases or a derivative that preserves the Dorbit entrypoint. Earlier images may fall back to normal transfer. See the [training image instructions](examples/training-image/README.md) and [runnable staging example](https://github.com/dorbit-ai/dorbit-run-examples/blob/main/STAGING.md).
+
 **Eligibility and placement.** On enabled accounts, set `staging=True` for each Run with `project`. Files of at least 1 MiB must together reach 32 MiB. Their relative paths, sizes and SHA-256 values must match within your account. A staging ID covers the matching set of large files across projects. Deleting the ID removes those copies for all projects in the account that share the set. Changes to smaller code files can reuse the same dataset. Debug sessions, secrets and registry credentials disable this optimization. Jobs on eligible Vast machines or RunPod Secure Cloud data centers can prefer an existing copy within price, hardware and location constraints. Another eligible location may retain a new copy after an ordinary transfer. Storage limits, eviction, busy volumes or unavailable capacity may prevent a hit. Use only non-sensitive inputs. Jobs on a mounted volume can read and modify it.
 
 **Lifetime and cost.** The selected copy's clock restarts on a verified write or hit. The new duration can shorten or extend it, even when the job is still running. A preview or a miss leaves other copies unchanged. `expires_at` and `last_used_at` are Unix seconds. Inventory includes `bytes`, `hits`, `in_use`, `storage_gb`, `monthly_usd`, `estimated_elapsed_usd` and `estimated_remaining_usd`. Values can be null during creation and cleanup. `unconfirmed` means the provider has yet to confirm an allocation. The preview's `staging` object estimates one retention period at the maximum allowed rate. Storage is operator-funded during this trial. `charged_usd` in the staging object is zero and compute billing is separate.
@@ -202,7 +204,7 @@ Choose `command` or `commands` and supply `expected_seconds`, `max_hourly_usd` a
 | `staging` | `bool` | `False` | Try to retain verified large project inputs near the GPU for later runs. Requires a supporting deployment and account. |
 | `staging_retention_seconds` | `int` | `86400` | 60–604800 seconds after each verified use of that copy. Requires `staging=True`. |
 | `inputs` | `dict[str, bytes]` | `None` | Relative paths mapped to bytes. Without `project` the limit is 128 files and 64 MiB. Do not duplicate or overlap project paths. |
-| `image` | `str` | `None` | Public Docker Hub or GHCR tag, e.g. `dorbitai/run-base:pytorch-2.8.0-cu128-r1`. Resolved separately at preview and submit. Choose either this or `runtime_image`. |
+| `image` | `str` | `None` | Public Docker Hub or GHCR tag, e.g. `dorbitai/run-base:pytorch-2.8.0-cu128-r2`. Resolved separately at preview and submit. Choose either this or `runtime_image`. |
 | `runtime_image` | `str` | `None` | Pin an image with `repository@sha256:` followed by 64 lowercase hex digits. Use a compatible Linux/amd64 image with the Dorbit SSH service. |
 | `requirements` | `str` | `None` | Relative file in the uploaded project or inputs. Runs `python -m pip install -r FILE`. Choose at most one of `requirements`, `setup` and `setup_command`. |
 | `setup` | `str / list[str] / tuple` | `None` | Runs before training as a separate process within the lease. Same syntax as `command`. Use `env` for variables needed by both processes. |

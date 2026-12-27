@@ -1,5 +1,5 @@
 # The Dorbit base includes SSH and an unprivileged job account.
-ARG DORBIT_BASE=dorbitai/run-base:pytorch-2.8.0-cu128-r1@sha256:e26ed504ac8638ac2fe8d0283ddf998b7c1c68742aacf01dd801c4a4aae81ae7
+ARG DORBIT_BASE=dorbitai/run-base:pytorch-2.8.0-cu128-r2@sha256:29227597c7c906ef3d3feca2c3e0c46d9bed7e649c584674f2e89427bf5809b0
 FROM ${DORBIT_BASE}
 
 # Add OS dependencies here if needed.

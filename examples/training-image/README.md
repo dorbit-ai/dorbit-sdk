@@ -7,8 +7,10 @@ The [public Dorbit bases](https://hub.docker.com/r/dorbitai/run-base/tags) inclu
 
 | If you need | Use this value for `image` |
 |---|---|
-| PyTorch 2.8.0 and CUDA 12.8 | `dorbitai/run-base:pytorch-2.8.0-cu128-r1` |
-| The same stack plus MuJoCo 4.2.0, MuJoCo Warp 4.2.0 and Warp 1.20.1 | `dorbitai/run-base:mujoco-4.2.0-cu128-r1` |
+| PyTorch 2.8.0 and CUDA 12.8 | `dorbitai/run-base:pytorch-2.8.0-cu128-r2` |
+| The same stack plus MuJoCo 4.2.0, MuJoCo Warp 4.2.0 and Warp 1.20.1 | `dorbitai/run-base:mujoco-4.2.0-cu128-r2` |
+
+The `r2` bases initialize the optional provider storage mount at startup. Preserve the inherited entrypoint when extending an image.
 
 ## Use a base directly
 
@@ -20,7 +22,7 @@ from dorbit import Client
 
 runs = Client("https://dev.dorbit.ai/api/compute/v1", os.environ["DORBIT_API_KEY"]).runs
 job = dict(
-    image="dorbitai/run-base:pytorch-2.8.0-cu128-r1",
+    image="dorbitai/run-base:pytorch-2.8.0-cu128-r2",
     project="./examples/training-project",
     command=["python", "-u", "train.py"],
     outputs=["result.json"],
@@ -73,7 +75,7 @@ For your own multi-GPU commands, use `DORBIT_TASK_INDEX` to give each task a dis
 Run the following from this directory. The [Dockerfile](Dockerfile) defaults to the pinned PyTorch base. Add Python packages to [requirements.txt](requirements.txt), for example `einops==0.8.1`. Add OS packages at the marked location in the Dockerfile. Keep the inherited startup user and entrypoint. Your job runs as the unprivileged tenant account.
 
 ```bash
-BASE=dorbitai/run-base:pytorch-2.8.0-cu128-r1
+BASE=dorbitai/run-base:pytorch-2.8.0-cu128-r2
 docker buildx build --platform linux/amd64 --load \
   --build-arg DORBIT_BASE="$BASE" -t training-local:dev .
 docker run --rm --platform linux/amd64 --user tenant \
@@ -81,7 +83,7 @@ docker run --rm --platform linux/amd64 --user tenant \
   -c 'import torch; print(torch.__version__, torch.version.cuda)'
 ```
 
-For MuJoCo, set `BASE=dorbitai/run-base:mujoco-4.2.0-cu128-r1` before building. A digest from `resolved_image` also works as `BASE`. The local import check overrides the entrypoint for this check only. The final build step verifies library versions.
+For MuJoCo, set `BASE=dorbitai/run-base:mujoco-4.2.0-cu128-r2` before building. A digest from `resolved_image` also works as `BASE`. The local import check overrides the entrypoint for this check only. The final build step verifies library versions.
 
 ## Publish your derived image
 

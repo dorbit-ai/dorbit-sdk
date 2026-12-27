@@ -8,11 +8,11 @@ Submit GPU jobs, lease a GPU directly or manage an inference endpoint with one P
 | [Lease a GPU](#lease-a-gpu-node) | `client.lease()` or `client.acquire()` | You run commands and manage the lease lifetime. |
 | [Serve a model](#manage-a-serving-endpoint) | `ServingClient` | You choose a model and explicitly start and stop an endpoint. |
 
-[Managed Runs API reference](MANAGED_RUNS_REFERENCE.md) · [HTTP API](openapi/gpu-lease.openapi.yaml)
+[Managed Runs API reference](MANAGED_RUNS_REFERENCE.md) · [Reuse project data](MANAGED_RUNS_REFERENCE.md#provider-staging) · [HTTP API](openapi/gpu-lease.openapi.yaml)
 
 ## Install the SDK
 
-Use Python 3.11 or newer. In the repository directory run `bash` first, including on macOS with zsh. Wait for the Bash prompt, then use that session for the following shell commands. Start in a fresh virtual environment. Installing from this checkout gives you `dorbit==0.2.0a3`. If you are upgrading from 0.1.0, this release adds `Client.runs` alongside the existing Lease and Serving APIs.
+Use Python 3.11 or newer. In the repository directory run `bash` first, including on macOS with zsh. Wait for the Bash prompt, then use that session for the following shell commands. Start in a fresh virtual environment. Installing from this checkout gives you `dorbit==0.2.0a4`. If you are upgrading from 0.1.0, this release adds `Client.runs` alongside the existing Lease and Serving APIs.
 
 ```bash
 python3 -c 'import sys; sys.exit(0 if sys.version_info >= (3,11) else "Python 3.11+ required")' &&
@@ -72,7 +72,7 @@ Review the included and excluded paths, then request a quote.
 quote = runs.preview(
     name="training-smoke",
     project="./examples/training-project",
-    image="dorbitai/run-base:pytorch-2.8.0-cu128-r1",
+    image="dorbitai/run-base:pytorch-2.8.0-cu128-r2",
     command=["python", "-u", "train.py"],
     min_disk_gib=32,
     clouds=["vast"],

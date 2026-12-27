@@ -4,6 +4,7 @@
 import base64
 import json
 import os
+import pwd
 import signal
 import subprocess
 import sys
@@ -22,7 +23,26 @@ def write_key(path, encoded):
     ))
 
 
+def prepare_input_volume():
+    # A provider can attach an empty, root-owned volume. Only change the root
+    # of the dedicated mount. Never follow files placed by a previous job.
+    mount = "/dorbitcache"
+    if not os.path.ismount(mount) or os.path.realpath(mount) != mount:
+        return
+    try:
+        fd = os.open(mount, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        try:
+            tenant = pwd.getpwnam("tenant")
+            os.fchown(fd, tenant.pw_uid, tenant.pw_gid)
+        finally:
+            os.close(fd)
+    except (OSError, KeyError):
+        # A read-only or root-squashed mount must not break ordinary staging.
+        pass
+
+
 def main():
+    prepare_input_volume()
     config = json.loads(base64.b64decode(os.environ.pop("DORBIT_COMPUTE_BOOTSTRAP"), validate=True))
     os.umask(0o077)
     root = Path("/run/dorbit-compute")

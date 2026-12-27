@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.0a4
+
+- Request temporary storage near the GPU with `staging=True` and choose its retention period. Inspect verified reuse and estimated storage cost on supported accounts.
+- List provider copies, delete one dataset across locations, or clear the account's copies. Compute billing stays separate.
+- Update the training bases and SSH image example to initialize the optional storage mount. Existing images remain available.
+
 ## 0.2.0a3
 
 - The Managed Runs guide and API reference now ship in English only. The Python and HTTP APIs are unchanged.

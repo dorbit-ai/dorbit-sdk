@@ -17,7 +17,7 @@ def batch(mode, seeds):
     return {
         "name": f"training-batch-{mode}",
         "project": PROJECT,
-        "image": "dorbitai/run-base:pytorch-2.8.0-cu128-r1",
+        "image": "dorbitai/run-base:pytorch-2.8.0-cu128-r2",
         "setup": [
             "python",
             "-c",
