@@ -636,6 +636,9 @@ paths:
                   reservation_ceiling_units: {type: integer}
                   inventory_complete: {type: boolean}
                   rejection_counts: {type: object, additionalProperties: {type: integer}}
+                  lowest_observed_hourly_usd:
+                    type: string
+                    description: Lowest observed hourly price if only the price cap excludes all otherwise matching offers. Requires explain. Inventory may be incomplete.
   /leases/{lease_id}/placement:
     parameters:
       - $ref: '#/components/parameters/LeaseId'
@@ -1682,7 +1685,11 @@ components:
           type:
           - string
           - 'null'
+        lowest_observed_hourly_usd:
+          type: [string, 'null']
+          description: Lowest hourly price seen when offers would match with a higher hourly cap. A partial inventory is possible. No change to budget or placement.
         wait_reason:
+          description: An hourly_cap result means only higher-priced offers were observed under the other placement constraints.
           type:
           - string
           - 'null'

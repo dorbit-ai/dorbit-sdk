@@ -127,6 +127,11 @@ def _prepare(
     if requirements is not None:
         if setup is not None or "setup_command" in options:
             raise ValueError("Pass requirements or a setup command")
+        if isinstance(requirements, str) and requirements.startswith("./"):
+            raise ValueError(
+                "Unsafe relative file path for requirements. "
+                "Remove the leading './' and use a project-relative path."
+            )
         setup = ["python", "-m", "pip", "install", "-r", safe_path(requirements)]
     if setup is not None:
         if "setup_command" in options:

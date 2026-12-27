@@ -1178,3 +1178,10 @@ def test_private_python_source_skipped_with_local_warning(monkeypatch, tmp_path)
     monkeypatch.setattr(Client, "_request", request)
     with pytest.warns(UserWarning, match="preview_files"):
         runs.preview(command="python train.py", project=tmp_path)
+
+
+def test_requirements_path_suggests_removing_dot_prefix():
+    runs = Client("https://example.invalid", "fixture").runs
+    for request in (runs.preview, runs.submit):
+        with pytest.raises(ValueError, match="Remove the leading"):
+            request(command=["python"], requirements="./requirements.txt")

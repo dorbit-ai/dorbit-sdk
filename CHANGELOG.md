@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.0a6
+
+- Explain blocked offers with the lowest observed hourly price when other placement constraints match. Preview never raises an hourly limit.
+- Show how to fix a leading `./` in a requirements path before uploading files.
+- Update the bundled OpenAPI schema for the optional price diagnostic.
+
 ## 0.2.0a5
 
 - Retry transient errors on identical upload parts and explain unavailable job outputs. An account-wide staging delete is never replayed automatically.
