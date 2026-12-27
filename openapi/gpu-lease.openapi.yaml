@@ -37,6 +37,49 @@ paths:
           $ref: '#/components/responses/Error'
         default:
           $ref: '#/components/responses/Error'
+  /runs/staging:
+    get:
+      operationId: listManagedStaging
+      summary: List temporary provider copies for the current account
+      responses:
+        '200':
+          description: Current storage inventory. Revoked copies may still be deleting.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ManagedStaging'
+        default:
+          $ref: '#/components/responses/Error'
+    delete:
+      operationId: clearManagedStaging
+      summary: Revoke all provider copies for this account and queue deletion after GPU cleanup
+      responses:
+        '200':
+          description: Current storage inventory. Revoked copies may still be deleting.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ManagedStaging'
+        default:
+          $ref: '#/components/responses/Error'
+  /runs/staging/{staging_id}:
+    delete:
+      operationId: deleteManagedStaging
+      summary: Revoke one staged dataset at every location for the current account
+      parameters:
+        - name: staging_id
+          in: path
+          required: true
+          schema: {type: string, format: uuid}
+      responses:
+        '200':
+          description: Matching copies pending cleanup. Missing and unowned IDs yield an empty list.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ManagedStaging'
+        default:
+          $ref: '#/components/responses/Error'
   /runs/preview:
     post:
       operationId: previewManagedRun
@@ -817,6 +860,28 @@ components:
         application/json:
           schema: {$ref: '#/components/schemas/Error'}
   schemas:
+    ManagedStaging:
+      type: object
+      required: [copies, charged_usd]
+      properties:
+        charged_usd: {type: string}
+        copies:
+          type: array
+          items:
+            type: object
+            properties:
+              staging_id: {type: string, format: uuid}
+              provider: {type: string}
+              state: {type: string}
+              bytes: {type: integer}
+              hits: {type: integer}
+              last_used_at: {type: [number, 'null']}
+              expires_at: {type: number}
+              in_use: {type: boolean}
+              storage_gb: {type: integer}
+              monthly_usd: {type: string}
+              estimated_elapsed_usd: {type: [string, 'null']}
+              estimated_remaining_usd: {type: [string, 'null']}
     ManagedRun:
       additionalProperties: false
       properties:
@@ -847,6 +912,15 @@ components:
           title: Env
           type: object
           description: Non-secret variables for setup and commands. Use secrets for credentials.
+        staging:
+          type: boolean
+          default: false
+          description: Try to keep verified large project files near the selected GPU. May fall back to transfer.
+        staging_retention_seconds:
+          type: [integer, 'null']
+          minimum: 60
+          maximum: 604800
+          description: Requires staging. Defaults to 86400 seconds from each verified use of that copy.
         project:
           default: false
           title: Project
@@ -1311,6 +1385,20 @@ components:
           - 'null'
         retries:
           type: integer
+        cache_outcome:
+          enum: [off, unavailable, seeded, seed_failed, hit, restore_failed]
+        verified_cache_bytes: {type: integer}
+        restore_seconds: {type: number}
+        upload_seconds: {type: number}
+        seed_seconds: {type: number}
+        staging:
+          type: object
+          properties:
+            staging_id: {type: string, format: uuid}
+            provider: {type: string}
+            expires_at: {type: number}
+            estimated_added_retention_usd: {type: string}
+            charged_usd: {type: string}
         transferred_bytes:
           type: integer
         reused_bytes:
@@ -1500,6 +1588,15 @@ components:
       - launch_width
       - budget_limited
       properties:
+        staging:
+          type: object
+          properties:
+            eligible_bytes: {type: integer}
+            available_copies: {type: integer}
+            retention_seconds: {type: integer}
+            storage_gb_per_copy: {type: integer}
+            estimated_retention_usd_per_copy_at_max_rate: {type: string}
+            charged_usd: {type: string}
         startup_price_basis:
           type: string
           description: Lowest eligible cost after host exclusions.

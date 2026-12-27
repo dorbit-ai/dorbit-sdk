@@ -216,6 +216,30 @@ The SDK verifies 4 MiB chunks and the full SHA-256 digest, then renames the loca
 
 The service encrypts each final checkpoint in its account-scoped local spool with a separate wrapped key. This protection covers stored checkpoint content. The service and selected GPU host can read the model. Retention defaults to **24 hours from settlement start**, with an optional range of 86400 to 604800 seconds (one to seven days). Check `checkpoint_expires_at` in Unix seconds and download before that time. A longer period applies only to this file and the run metadata needed to retrieve it. Project files, ordinary outputs, logs and periodic snapshots keep their existing expiry. Early `run.retire()` removes the checkpoint and its wrapped key too. Keep a separate local backup.
 
+## Reuse a dataset and remove it early
+
+On deployments with provider staging enabled, use this with a non-sensitive project containing at least 32 MiB of files that are each 1 MiB or larger. The small example project alone is below the threshold. Repeat with a fresh Run ID and the same large files. Allow the previous lease to finish cleanup.
+
+```python
+request = dict(job, staging=True, staging_retention_seconds=3600)
+print(runs.preview(**request)["staging"])
+result = runs.submit(**request).wait()
+item = result["items"][0]
+print(item.get("cache_outcome"), item.get("verified_cache_bytes"))
+if item.get("staging"):
+    dataset_id = item["staging"]["staging_id"]
+    print(dataset_id, item["staging"]["expires_at"])
+```
+
+To remove just this dataset before its hour is up, use its saved ID. You can also find the ID later with `runs.list_staging()`.
+
+```python
+pending = runs.delete_staging(dataset_id)
+print(pending["copies"])
+```
+
+All copies of this dataset stop accepting new users immediately. Physical removal follows GPU cleanup. Other datasets stay available. See [provider staging](MANAGED_RUNS_REFERENCE.md#provider-staging) for eligibility, eviction, costs and the separate lifetime of ordinary uploads.
+
 ## Limits and cleanup
 
 The service can reuse matching project files on the same account for up to 24 hours from the start of settlement. Calling `retire()` removes that Run's copy early. A different Run that already linked the same file keeps its own copy until its own cleanup. Reuse saves the upload to Dorbit. Transfer to a new GPU may still be needed. Keep a local source copy.

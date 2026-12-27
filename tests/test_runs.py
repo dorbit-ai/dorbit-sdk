@@ -858,3 +858,51 @@ def test_submit_interrupted_before_reply_preserves_generated_run_id(monkeypatch)
         )
     assert len(ids) == 1
     assert ids[0] in caught.value.__notes__[0]
+
+
+def test_provider_staging_and_account_cleanup(monkeypatch, tmp_path):
+    requests = []
+
+    def request(self, method, path, statuses, *, body=None):
+        requests.append((method, path))
+        if path == "/runs/staging":
+            return {"copies": [], "charged_usd": "0.00"}
+        assert body["project"] and body["staging"] is True
+        assert body["staging_retention_seconds"] == 3600
+        return {"staging": {"eligible_bytes": 0}}
+
+    monkeypatch.setattr(Client, "_request", request)
+    runs = Client("https://example.invalid", "fixture").runs
+    (tmp_path / "train.py").write_text("print(1)")
+    assert (
+        runs.preview(
+            command=["python", "train.py"],
+            project=tmp_path,
+            staging=True,
+            staging_retention_seconds=3600,
+        )["staging"]["eligible_bytes"]
+        == 0
+    )
+    assert runs.list_staging()["copies"] == []
+    assert runs.clear_staging()["charged_usd"] == "0.00"
+    assert requests == [
+        ("POST", "/runs/preview"),
+        ("GET", "/runs/staging"),
+        ("DELETE", "/runs/staging"),
+    ]
+
+
+def test_delete_one_dataset_uses_a_uuid_and_does_not_clear_the_account(monkeypatch):
+    uid = uuid4()
+    requests = []
+
+    def request(self, method, path, statuses, *, body=None):
+        requests.append((method, path))
+        return {"copies": []}
+
+    monkeypatch.setattr(Client, "_request", request)
+    runs = Client("https://example.invalid", "fixture").runs
+    with pytest.raises(ValueError):
+        runs.delete_staging("../staging")
+    assert runs.delete_staging(uid) == {"copies": []}
+    assert requests == [("DELETE", f"/runs/staging/{uid}")]

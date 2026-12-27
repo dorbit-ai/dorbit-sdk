@@ -130,6 +130,28 @@ runs.list()
 
 Returns this account’s Runs, newest first by creation time. Summaries omit job details (`items=[]`). Use `runs.get(row["id"]).status()` for details.
 
+### Provider staging
+
+```python
+copies = runs.list_staging()["copies"]
+for copy in copies:
+    print(copy["staging_id"], copy["provider"], copy["expires_at"], copy["state"])
+```
+
+| Method | Effect |
+| --- | --- |
+| `runs.list_staging()` | Returns a dictionary with `copies` and `charged_usd` for this account. Several copies can share a `staging_id`. |
+| `runs.delete_staging(staging_id)` | Revokes that dataset at every location. Accepts a UUID or UUID string. Returns only matching copies. Unknown, already removed and inaccessible IDs return an empty list of copies. |
+| `runs.clear_staging()` | Revokes **all** provider copies for this account. Returns the affected inventory. |
+
+A successful deletion response stops reuse immediately. An active job keeps its current workspace. Remote cleanup waits for the GPU to detach and may take longer during an outage. Poll `list_staging()` until the ID disappears. Retrying a deletion by ID cannot remove a fresh generation of the same dataset. Deletion applies only to provider copies. The ordinary project upload, outputs and checkpoints have independent lifetimes. Retiring a Run leaves its reusable provider copies intact.
+
+**Eligibility and placement.** On enabled accounts, set `staging=True` for each Run with `project`. Files of at least 1 MiB must together reach 32 MiB. Their relative paths, sizes and SHA-256 values must match within your account. A staging ID covers the matching set of large files across projects. Deleting the ID removes those copies for all projects in the account that share the set. Changes to smaller code files can reuse the same dataset. Debug sessions, secrets and registry credentials disable this optimization. Jobs on eligible Vast machines or RunPod Secure Cloud data centers can prefer an existing copy within price, hardware and location constraints. Another eligible location may retain a new copy after an ordinary transfer. Storage limits, eviction, busy volumes or unavailable capacity may prevent a hit. Use only non-sensitive inputs. Jobs on a mounted volume can read and modify it.
+
+**Lifetime and cost.** The selected copy's clock restarts on a verified write or hit. The new duration can shorten or extend it, even when the job is still running. A preview or a miss leaves other copies unchanged. `expires_at` and `last_used_at` are Unix seconds. Inventory includes `bytes`, `hits`, `in_use`, `storage_gb`, `monthly_usd`, `estimated_elapsed_usd` and `estimated_remaining_usd`. Values can be null during creation and cleanup. `unconfirmed` means the provider has yet to confirm an allocation. The preview's `staging` object estimates one retention period at the maximum allowed rate. Storage is operator-funded during this trial. `charged_usd` in the staging object is zero and compute billing is separate.
+
+**Verify a hit.** `preview()["staging"]["available_copies"]` counts idle copies matching the dataset. Only `items[i]["cache_outcome"] == "hit"` confirms reuse. Other outcomes include `off`, `unavailable`, `seeded`, `seed_failed` and `restore_failed`. Compare `verified_cache_bytes`, `transferred_bytes` and `stage_seconds`. The optional `items[i]["staging"]` holds `staging_id`, `provider`, `expires_at`, `estimated_added_retention_usd` and `charged_usd`. The estimate counts only newly added time for that copy, using a 30-day month. Actual storage may last longer during active use or cleanup.
+
 <a id="parameters"></a>
 
 ## Arguments · preview and submit
@@ -176,7 +198,9 @@ Choose `command` or `commands` and supply `expected_seconds`, `max_hourly_usd` a
 
 | Argument | Type | Default | Behavior and limits |
 | --- | --- | --- | --- |
-| `project` | `str / Path` | `None` | Local project directory. Up to 128 files and 320 MiB including `inputs`. Matching files in the same account may be reused for up to 24 hours from settlement start. A new host still needs staging. |
+| `project` | `str / Path` | `None` | Local project directory. Up to 128 files and 320 MiB including `inputs`. Matching files in the same account may be reused for up to 24 hours from settlement start. Provider storage has a separate lifetime. |
+| `staging` | `bool` | `False` | Try to retain verified large project inputs near the GPU for later runs. Requires a supporting deployment and account. |
+| `staging_retention_seconds` | `int` | `86400` | 60–604800 seconds after each verified use of that copy. Requires `staging=True`. |
 | `inputs` | `dict[str, bytes]` | `None` | Relative paths mapped to bytes. Without `project` the limit is 128 files and 64 MiB. Do not duplicate or overlap project paths. |
 | `image` | `str` | `None` | Public Docker Hub or GHCR tag, e.g. `dorbitai/run-base:pytorch-2.8.0-cu128-r1`. Resolved separately at preview and submit. Choose either this or `runtime_image`. |
 | `runtime_image` | `str` | `None` | Pin an image with `repository@sha256:` followed by 64 lowercase hex digits. Use a compatible Linux/amd64 image with the Dorbit SSH service. |
@@ -480,6 +504,9 @@ The SDK converts `command` into `commands`, `setup` or `requirements` into `setu
 | HTTP | Path | operationId | Success |
 | --- | --- | --- | --- |
 | `GET` | `/runs` | `listManagedRuns` | `200` |
+| `GET` | `/runs/staging` | `listManagedStaging` | `200` |
+| `DELETE` | `/runs/staging/{staging_id}` | `deleteManagedStaging` | `200` |
+| `DELETE` | `/runs/staging` | `clearManagedStaging` | `200` |
 | `POST` | `/runs/preview` | `previewManagedRun` | `200` |
 | `POST` | `/runs/{run_id}/prepare` | `prepareManagedProject` | `200` |
 | `PUT` | `/runs/{run_id}/files/{sha256}/parts/{index}` | `uploadManagedFile` | `200` |

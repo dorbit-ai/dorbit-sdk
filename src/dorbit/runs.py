@@ -514,6 +514,19 @@ class Runs:
     def list(self):
         return self._client._request("GET", "/runs", {200})["runs"]
 
+    def list_staging(self):
+        """List temporary provider copies and storage estimates for this account."""
+        return self._client._request("GET", "/runs/staging", {200})
+
+    def delete_staging(self, staging_id):
+        """Revoke one staged dataset at all locations. Deletion is asynchronous."""
+        key = UUID(str(staging_id))
+        return self._client._request("DELETE", f"/runs/staging/{key}", {200})
+
+    def clear_staging(self):
+        """Revoke this account's provider copies. Physical deletion is asynchronous."""
+        return self._client._request("DELETE", "/runs/staging", {200})
+
     def preview_files(self, project, *, inputs=None):
         """Inspect a project locally. Excluded directories are listed without traversal."""
         excluded = []
