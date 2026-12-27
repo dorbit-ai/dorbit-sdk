@@ -208,7 +208,7 @@ Choose `command` or `commands` and supply `expected_seconds`, `max_hourly_usd` a
 | `inputs` | `dict[str, bytes]` | `None` | Relative paths mapped to bytes. Without `project` the limit is 128 files and 64 MiB. Do not duplicate or overlap project paths. |
 | `image` | `str` | `None` | Public Docker Hub or GHCR tag, e.g. `dorbitai/run-base:pytorch-2.8.0-cu128-r2`. Resolved separately at preview and submit. Choose either this or `runtime_image`. |
 | `runtime_image` | `str` | `None` | Pin an image with `repository@sha256:` followed by 64 lowercase hex digits. Use a compatible Linux/amd64 image with the Dorbit SSH service. |
-| `requirements` | `str` | `None` | Relative file in the uploaded project or inputs. Missing or excluded files raise `ValueError` locally. Runs `python -m pip install -r FILE`. Choose at most one of `requirements`, `setup` and `setup_command`. |
+| `requirements` | `str` | `None` | Relative file in the uploaded project or inputs. Use `requirements="requirements.txt"`. Remove a leading `./` if you get `Unsafe relative file path`. Missing or excluded files raise `ValueError` locally. Runs `python -m pip install -r FILE`. Choose at most one of `requirements`, `setup` and `setup_command`. |
 | `setup` | `str / list[str] / tuple` | `None` | Runs before training as a separate process within the lease. Same syntax as `command`. Use `env` for variables needed by both processes. |
 | `setup_command` | `list[str]` | `[]` | Raw setup argv, up to 128 arguments. |
 | `env` | `dict[str, str]` | `None` | Up to 32 non-secret pairs sent even on preview. Names match `[A-Za-z_][A-Za-z0-9_]{0,63}`. Avoid `DORBIT_*`, `CUDA_VISIBLE_DEVICES` and credential names or suffixes. Values ≤4,096 UTF-8 bytes without NUL. |
@@ -446,6 +446,7 @@ Download `checkpoint_output` in verified 4 MiB chunks. The same resume and repla
 | --- | --- |
 | `quoted_at` `valid_until` `binding` | Unix seconds. Prices are advisory for 30 s. Offers are checked again at acquisition. |
 | `compatible` `admission_blocker` `wait_reason` | Check for matching offers and the reason a request might wait or be blocked. No capacity is reserved. |
+| `lowest_observed_hourly_usd` | When `wait_reason` is `hourly_cap`, this is the lowest hourly price observed for an offer meeting the other placement criteria. A separate admission blocker takes precedence. Inventory can be partial. Wait or preview again with a higher `max_hourly_usd` if it fits your budget. The service never changes your cap. |
 | `inventory_complete` `unchecked` | Coverage and checks still pending. An incomplete search cannot establish that no supply exists. |
 | `choices` `resolved_image` | Candidate provider, model, hourly rate, probe, image hint and estimated job cost when known. The resolved image digest can be used to pin a later submission. |
 | `estimated_total_usd` `initial_hold_usd` | Estimate based on the leading offer across jobs without reuse, or `None`. For batches, reserved time for the next job increases the hold and lease lifetime. The estimate excludes that idle allowance. The initial hold is the reservation for the first lease. Final charges appear in `charged_usd`. |
