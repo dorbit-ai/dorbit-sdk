@@ -6,7 +6,10 @@ from datetime import UTC, datetime
 from typing import Literal
 from uuid import UUID, uuid4
 
+import httpx
+
 from ._http import ApiClient, DorbitError
+from .runs import Runs
 from .ssh import Node, open_node
 
 
@@ -84,6 +87,11 @@ class Lease:
 class Client(ApiClient):
     _path = "/compute/v1"
     _url_env = "DORBIT_COMPUTE_URL"
+
+    @property
+    def runs(self) -> Runs:
+        """Server-managed GPU jobs."""
+        return Runs(self)
 
     def _lease_request(self, method, lease_id, statuses, *, suffix="", body=None):
         lease_id = UUID(str(lease_id))
@@ -219,16 +227,31 @@ class Client(ApiClient):
             self._release_after_error(lease_id, exc, missing_ok=lease is None)
             raise
         else:
-            self.release(lease_id)
+            try:
+                self._release_on_exit(lease_id)
+            except Exception as exc:
+                exc.add_note(f"Check lease {lease_id} before retrying release. Billing may continue.")
+                raise
+
+    def _release_on_exit(self, lease_id):
+        try:
+            return self.release(lease_id)
+        except DorbitError as exc:
+            if exc.status not in {408, 429, 500, 502, 503, 504}:
+                raise
+        # Releasing the same ID is idempotent. Bound the time spent on cleanup.
+        time.sleep(0.5)
+        return self.release(lease_id)
 
     def _release_after_error(self, lease_id, exc, *, missing_ok: bool):
         try:
-            self.release(lease_id)
+            self._release_on_exit(lease_id)
         except Exception as cleanup_error:  # noqa: BLE001 - preserve the original exception
             if (
                 missing_ok
                 and isinstance(cleanup_error, DorbitError)
                 and cleanup_error.status == 404
+                and (cleanup_error.code == "lease_cancelled" or not isinstance(exc, httpx.TransportError))
             ):
                 return
             exc.add_note(

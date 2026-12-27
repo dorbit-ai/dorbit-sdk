@@ -1,13 +1,619 @@
 openapi: 3.1.0
 info:
-  title: GPU Lease API
-  version: 0.3.0
-  description: Lease a GPU node against a Dorbit credit balance and access its isolated Linux runtime over SSH. All operations require a bearer key with the leases scope.
+  title: Dorbit Compute API
+  version: 0.7.0
+  description: Submit managed GPU jobs or lease a GPU node against a Dorbit credit balance and access its isolated Linux runtime over SSH. All operations require a bearer key with the leases scope.
 servers:
-  - url: /compute/v1
+  - url: /api/compute/v1
 security:
   - Bearer: []
 paths:
+  /runs:
+    get:
+      operationId: listManagedRuns
+      summary: List retained runs without commands or item logs
+      responses:
+        '200':
+          description: List retained runs without commands or item logs
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ManagedList'
+        '400':
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '410':
+          $ref: '#/components/responses/Error'
+        '429':
+          $ref: '#/components/responses/Error'
+        '503':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+  /runs/preview:
+    post:
+      operationId: previewManagedRun
+      description: Omit secrets and registry_auth. Supplying credentials returns HTTP 400.
+      summary: Estimate supply and concurrent holds without reserving GPUs
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ManagedRun'
+      responses:
+        '200':
+          description: Estimate supply and concurrent holds without reserving GPUs
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ManagedPreview'
+        '400':
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '410':
+          $ref: '#/components/responses/Error'
+        '429':
+          $ref: '#/components/responses/Error'
+        '503':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+  /runs/{run_id}/prepare:
+    post:
+      operationId: prepareManagedProject
+      summary: Prepare a manifest and return required file digests for this account
+      parameters:
+      - name: run_id
+        required: true
+        in: path
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ManagedProject'
+      responses:
+        '200':
+          description: Prepare a manifest and return required file digests for this account
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ManagedMissing'
+        '400':
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '410':
+          $ref: '#/components/responses/Error'
+        '429':
+          $ref: '#/components/responses/Error'
+        '503':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+  /runs/{run_id}/files/{sha256}/parts/{index}:
+    put:
+      operationId: uploadManagedFile
+      summary: Upload a 512 KiB part of one requested file, starting at index zero
+      parameters:
+      - name: run_id
+        required: true
+        in: path
+        schema:
+          type: string
+          format: uuid
+      - name: sha256
+        required: true
+        in: path
+        schema:
+          type: string
+          pattern: ^[0-9a-f]{64}$
+      - name: index
+        required: true
+        in: path
+        schema:
+          type: integer
+          minimum: 0
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ManagedUpload'
+      responses:
+        '200':
+          description: Upload a 512 KiB part of one requested file, starting at index zero
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ManagedDigest'
+        '400':
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '410':
+          $ref: '#/components/responses/Error'
+        '429':
+          $ref: '#/components/responses/Error'
+        '503':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+  /runs/{run_id}/parts/{index}:
+    put:
+      operationId: uploadManagedInput
+      summary: Upload a part of the concatenated input files
+      parameters:
+      - name: run_id
+        required: true
+        in: path
+        schema:
+          type: string
+          format: uuid
+      - name: index
+        required: true
+        in: path
+        schema:
+          type: integer
+          minimum: 0
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ManagedUpload'
+      responses:
+        '200':
+          description: Upload a part of the concatenated input files
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ManagedDigest'
+        '400':
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '410':
+          $ref: '#/components/responses/Error'
+        '429':
+          $ref: '#/components/responses/Error'
+        '503':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+  /runs/{run_id}:
+    put:
+      operationId: submitManagedRun
+      summary: Submit once or retrieve a matching submission under the same ID
+      parameters:
+      - name: run_id
+        required: true
+        in: path
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ManagedRun'
+      responses:
+        '202':
+          description: Submit once or retrieve a matching submission under the same ID
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ManagedReceipt'
+        '400':
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/Error'
+        '402':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '410':
+          $ref: '#/components/responses/Error'
+        '429':
+          $ref: '#/components/responses/Error'
+        '503':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+    get:
+      operationId: getManagedRun
+      summary: Read run state, job outcomes, artifact availability and settlement
+      parameters:
+      - name: run_id
+        required: true
+        in: path
+        schema:
+          type: string
+          format: uuid
+      responses:
+        '200':
+          description: Read run state, job outcomes, artifact availability and settlement
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ManagedReceipt'
+        '400':
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '410':
+          $ref: '#/components/responses/Error'
+        '429':
+          $ref: '#/components/responses/Error'
+        '503':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+    delete:
+      operationId: retireManagedRun
+      summary: Delete settled data permanently and retire the ID
+      parameters:
+      - name: run_id
+        required: true
+        in: path
+        schema:
+          type: string
+          format: uuid
+      responses:
+        '200':
+          description: Delete settled data permanently and retire the ID
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ManagedRetired'
+        '400':
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '410':
+          $ref: '#/components/responses/Error'
+        '429':
+          $ref: '#/components/responses/Error'
+        '503':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+  /runs/{run_id}/cancel:
+    post:
+      operationId: cancelManagedRun
+      summary: Request cancellation and poll until settlement
+      parameters:
+      - name: run_id
+        required: true
+        in: path
+        schema:
+          type: string
+          format: uuid
+      responses:
+        '202':
+          description: Request cancellation and poll until settlement
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ManagedReceipt'
+        '400':
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '410':
+          $ref: '#/components/responses/Error'
+        '429':
+          $ref: '#/components/responses/Error'
+        '503':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+  /runs/{run_id}/checkpoints/{index}:
+    get:
+      operationId: getManagedCheckpoint
+      summary: Read a saved checkpoint of up to 4 MiB
+      parameters:
+      - name: run_id
+        required: true
+        in: path
+        schema:
+          type: string
+          format: uuid
+      - name: index
+        required: true
+        in: path
+        schema:
+          type: integer
+          minimum: 0
+      responses:
+        '200':
+          description: Read a saved checkpoint of up to 4 MiB
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ManagedBlob'
+        '400':
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '410':
+          $ref: '#/components/responses/Error'
+        '429':
+          $ref: '#/components/responses/Error'
+        '503':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+  /runs/{run_id}/outputs/{index}:
+    get:
+      operationId: getManagedOutputs
+      summary: Read available files or one chunk of a selected file (512 KiB for output, 4 MiB for checkpoint_output)
+      parameters:
+      - name: run_id
+        required: true
+        in: path
+        schema:
+          type: string
+          format: uuid
+      - name: index
+        required: true
+        in: path
+        schema:
+          type: integer
+          minimum: 0
+      - name: file
+        in: query
+        schema:
+          type: string
+      - name: offset
+        in: query
+        schema:
+          type: integer
+          minimum: 0
+      responses:
+        '200':
+          description: Read available files or one chunk of a selected file (512 KiB for output, 4 MiB for checkpoint_output)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ManagedOutputs'
+        '400':
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '410':
+          $ref: '#/components/responses/Error'
+        '429':
+          $ref: '#/components/responses/Error'
+        '503':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+  /runs/{run_id}/logs/{index}:
+    get:
+      operationId: getManagedLogs
+      summary: Read a bounded log snapshot. Task -1 selects setup. Private runs disable logs.
+      parameters:
+      - name: run_id
+        required: true
+        in: path
+        schema:
+          type: string
+          format: uuid
+      - name: index
+        required: true
+        in: path
+        schema:
+          type: integer
+          minimum: 0
+      - name: stream
+        in: query
+        schema:
+          enum:
+          - stdout
+          - stderr
+          default: stdout
+      - name: task
+        in: query
+        schema:
+          type: integer
+          minimum: -1
+          default: 0
+      responses:
+        '200':
+          description: Read a bounded log snapshot. Task -1 selects setup. Private runs disable logs.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ManagedLogs'
+        '400':
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '410':
+          $ref: '#/components/responses/Error'
+        '429':
+          $ref: '#/components/responses/Error'
+        '503':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+  /runs/{run_id}/access:
+    post:
+      operationId: issueManagedAccess
+      summary: Issue temporary SSH access for a live single-job debug session
+      parameters:
+      - name: run_id
+        required: true
+        in: path
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required:
+              - public_key
+              properties:
+                public_key:
+                  type: string
+                  pattern: ^ssh-ed25519 [A-Za-z0-9+/=]+( .*)?$
+      responses:
+        '200':
+          description: Issue temporary SSH access for a live single-job debug session
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Access'
+        '400':
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '410':
+          $ref: '#/components/responses/Error'
+        '429':
+          $ref: '#/components/responses/Error'
+        '503':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+  /placements/preview:
+    post:
+      operationId: previewPlacement
+      summary: Rank current inventory without acquiring a lease or reserving credit
+      description: Omit registry credentials. Prices and inventory may change. Preview does not verify wallet balance or image access.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - {$ref: '#/components/schemas/LeaseRequest'}
+                - not: {required: [registry_auth]}
+                - not: {required: [avoid_lease_id]}
+      responses:
+        '200':
+          description: Current shortlist and maximum reservation in wallet units
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [dry_run, choices, launch_width, reservation_ceiling_units]
+                properties:
+                  dry_run: {const: true}
+                  choices: {type: array, items: {$ref: '#/components/schemas/PlacementChoice'}}
+                  launch_width: {type: integer, minimum: 0, maximum: 3}
+                  reservation_ceiling_units: {type: integer}
+                  inventory_complete: {type: boolean}
+                  rejection_counts: {type: object, additionalProperties: {type: integer}}
+  /leases/{lease_id}/placement:
+    parameters:
+      - $ref: '#/components/parameters/LeaseId'
+    get:
+      operationId: explainPlacement
+      summary: Get the saved placement for an owned lease
+      responses:
+        '200':
+          description: The actual selected offer when explain was enabled and a decision exists
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  choice:
+                    oneOf:
+                      - {$ref: '#/components/schemas/PlacementChoice'}
+                      - {type: 'null'}
+                  selection: {type: string}
+                  launch_width: {type: integer}
+                  replacements: {type: integer}
   /leases/{lease_id}:
     parameters:
       - $ref: '#/components/parameters/LeaseId'
@@ -97,6 +703,71 @@ paths:
             application/json:
               schema: {$ref: '#/components/schemas/Error'}
         default: {$ref: '#/components/responses/Error'}
+  /run-groups/{group_id}/claim:
+    post:
+      operationId: claimRunGroup
+      summary: Reserve an account-scoped group UUID before renting any GPUs
+      description: >-
+        The submitting coordinator generates a fresh ID per process. Only the
+        same coordinator can repeat this claim for 30 days. No credits are reserved.
+      parameters:
+        - name: group_id
+          in: path
+          required: true
+          schema: {type: string, format: uuid}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [coordinator_id]
+              properties:
+                coordinator_id: {type: string, pattern: '^[a-f0-9]{32}$'}
+      responses:
+        '200':
+          description: The coordinator owns the group
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [group_id, claimed]
+                properties:
+                  group_id: {type: string, format: uuid}
+                  claimed: {type: boolean, const: true}
+        '409': {$ref: '#/components/responses/Error'}
+        default: {$ref: '#/components/responses/Error'}
+  /leases/{lease_id}/claim:
+    parameters:
+      - $ref: '#/components/parameters/LeaseId'
+    post:
+      operationId: claimRun
+      summary: Bind an owner-scoped Run to one ready lease and coordinator
+      description: >-
+        Before dispatching a command, the Run client claims a SHA-256 request identifier
+        with a fresh random coordinator ID. Replays of the same claim are safe. A claim
+        persists for at least 30 days and through lease expiry. This operation neither
+        launches the command nor changes the underlying SSH access contract.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [run_key, coordinator_id]
+              properties:
+                run_key: {type: string, pattern: '^[a-f0-9]{64}$'}
+                coordinator_id: {type: string, pattern: '^[a-f0-9]{32}$'}
+      responses:
+        '200': {$ref: '#/components/responses/Current'}
+        '409':
+          description: A different lease or coordinator holds the claim, or this lease is unavailable
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+        default: {$ref: '#/components/responses/Error'}
   /leases/{lease_id}/release:
     parameters:
       - $ref: '#/components/parameters/LeaseId'
@@ -104,6 +775,11 @@ paths:
       operationId: releaseLease
       summary: Request cancellation of procurement or release of an allocation
       description: Idempotent at every phase. A pending release is reconciled by the server even when the caller disconnects.
+      parameters:
+        - name: cancel_pending
+          in: query
+          schema: {type: boolean, default: false}
+          description: Use after an uncertain create. If release arrives before admission, return 404 lease_cancelled and reject later creates of this owner's UUID for at least 30 days.
       responses:
         '202':
           description: Release recorded and cleanup pending
@@ -141,12 +817,835 @@ components:
         application/json:
           schema: {$ref: '#/components/schemas/Error'}
   schemas:
+    ManagedRun:
+      additionalProperties: false
+      properties:
+        secrets:
+          additionalProperties:
+            format: password
+            type: string
+            writeOnly: true
+          maxProperties: 16
+          title: Secrets
+          type: object
+        registry_auth:
+          anyOf:
+          - $ref: '#/components/schemas/ManagedLogin'
+          - type: 'null'
+          default: null
+        debug_seconds:
+          default: 0
+          description: Opt in to live SSH and a billable inspection period on failure.
+          maximum: 600
+          minimum: 0
+          title: Debug Seconds
+          type: integer
+        env:
+          additionalProperties:
+            type: string
+          maxProperties: 32
+          title: Env
+          type: object
+          description: Non-secret variables for setup and commands. Use secrets for credentials.
+        project:
+          default: false
+          title: Project
+          type: boolean
+          description: Prepare a file manifest first for up to 320 MiB total. Without a project the input limit is 64
+            MiB.
+        name:
+          anyOf:
+          - maxLength: 128
+            minLength: 1
+            pattern: ^[^\x00-\x1f]+$
+            type: string
+          - type: 'null'
+          default: null
+          title: Name
+          description: Display label. Identity and replay use the account and UUID.
+        image:
+          anyOf:
+          - maxLength: 512
+            minLength: 1
+            pattern: ^[a-zA-Z0-9._/@:-]+$
+            type: string
+          - type: 'null'
+          default: null
+          title: Image
+          description: Dorbit SSH compatible image. Use a Docker Hub or GHCR tag, or a pinned reference. Exclusive with
+            runtime_image.
+        commands:
+          items:
+            items:
+              maxLength: 8192
+              pattern: ^[^\x00]*$
+              type: string
+            maxItems: 128
+            minItems: 1
+            type: array
+          maxItems: 8
+          minItems: 1
+          title: Commands
+          type: array
+        expected_seconds:
+          maximum: 86400
+          minimum: 1
+          title: Expected Seconds
+          type: integer
+        max_total_usd:
+          pattern: ^(0|[1-9][0-9]{0,5})(\.[0-9]{1,2})?$
+          title: Max Total Usd
+          type: string
+        max_hourly_usd:
+          pattern: ^(0|[1-9][0-9]{0,5})(\.[0-9]{1,2})?$
+          title: Max Hourly Usd
+          type: string
+        models:
+          items:
+            maxLength: 256
+            minLength: 1
+            type: string
+          maxItems: 32
+          title: Models
+          type: array
+        clouds:
+          items:
+            enum:
+            - vast
+            - runpod
+            - lambda
+            type: string
+          maxItems: 3
+          title: Clouds
+          type: array
+        countries:
+          items:
+            pattern: ^[A-Z]{2}$
+            type: string
+          maxItems: 64
+          title: Countries
+          type: array
+        regions:
+          items:
+            maxLength: 256
+            minLength: 1
+            type: string
+          maxItems: 64
+          title: Regions
+          type: array
+        min_vram_gib:
+          default: 1
+          maximum: 4096
+          minimum: 1
+          title: Min Vram Gib
+          type: integer
+        min_disk_gib:
+          default: 0
+          maximum: 65536
+          minimum: 0
+          title: Min Disk Gib
+          type: integer
+        gpu_count:
+          default: 1
+          maximum: 8
+          minimum: 1
+          title: Gpu Count
+          type: integer
+        max_parallel:
+          default: 3
+          description: Limit independent simultaneous jobs. Does not change the number of startup candidates.
+          maximum: 3
+          minimum: 1
+          title: Max Parallel
+          type: integer
+        checkpoint:
+          anyOf:
+          - maxLength: 256
+            minLength: 1
+            type: string
+          - type: 'null'
+          default: null
+          description: Optional atomically replaced checkpoint file, up to 4 MiB.
+          title: Checkpoint
+        runtime_image:
+          anyOf:
+          - maxLength: 512
+            pattern: ^.+@sha256:[0-9a-f]{64}$
+            type: string
+          - type: 'null'
+          default: null
+          title: Runtime Image
+        startup_premium_pct:
+          anyOf:
+          - maximum: 1000
+            minimum: 0
+            type: integer
+          - const: fastest
+            type: string
+          - type: 'null'
+          default: null
+          title: Startup Premium Pct
+          description: Relative to the lowest eligible cost. After a stalled host is excluded the lowest available cost may rise. Hourly and total caps still apply.
+        require_full_probe:
+          anyOf:
+          - type: boolean
+          - const: consecutive
+            type: string
+          - type: 'null'
+          default: null
+          title: Require Full Probe
+        inputs:
+          items:
+            $ref: '#/components/schemas/ManagedInput'
+          maxItems: 128
+          title: Inputs
+          type: array
+        outputs:
+          items:
+            maxLength: 256
+            minLength: 1
+            type: string
+          maxItems: 64
+          title: Outputs
+          type: array
+          description: Relative files or directories ending in /. Up to 16 MiB per job.
+        setup_command:
+          items:
+            maxLength: 8192
+            pattern: ^[^\x00]*$
+            type: string
+          maxItems: 128
+          title: Setup Command
+          type: array
+          description: Runs before command execution. Shared only in a compatible retained environment within this run.
+        max_launch_width:
+          anyOf:
+          - maximum: 3
+            minimum: 1
+            type: integer
+          - type: 'null'
+          default: null
+          description: Limit simultaneous Vast startup candidates per lease, subject to the server limit.
+          title: Max Launch Width
+        checkpoint_output:
+          anyOf:
+          - maxLength: 256
+            minLength: 1
+            type: string
+          - type: 'null'
+          default: null
+          description: One separate final checkpoint, up to 512 MiB per job. Download by file and aligned offset.
+          title: Checkpoint Output
+        checkpoint_retention_seconds:
+          anyOf:
+          - maximum: 604800
+            minimum: 86400
+            type: integer
+          - type: 'null'
+          default: null
+          description: Final checkpoint only, defaults to 24 hours from settlement start.
+          title: Checkpoint Retention Seconds
+      required:
+      - commands
+      - expected_seconds
+      - max_total_usd
+      - max_hourly_usd
+      title: RunSpec
+      type: object
+    ManagedUpload:
+      additionalProperties: false
+      properties:
+        data:
+          maxLength: 699052
+          minLength: 1
+          title: Data
+          type: string
+      required:
+      - data
+      title: Upload
+      type: object
+    ManagedProject:
+      additionalProperties: false
+      properties:
+        inputs:
+          items:
+            $ref: '#/components/schemas/ManagedInput'
+          maxItems: 128
+          title: Inputs
+          type: array
+      required:
+      - inputs
+      title: Project
+      type: object
+    ManagedInput:
+      additionalProperties: false
+      properties:
+        path:
+          maxLength: 256
+          minLength: 1
+          title: Path
+          type: string
+        size:
+          maximum: 335544320
+          minimum: 0
+          title: Size
+          type: integer
+        sha256:
+          pattern: ^[0-9a-f]{64}$
+          title: Sha256
+          type: string
+      required:
+      - path
+      - size
+      - sha256
+      title: Input
+      type: object
+    ManagedLogin:
+      additionalProperties: false
+      properties:
+        username:
+          format: password
+          title: Username
+          type: string
+          writeOnly: true
+        password:
+          format: password
+          title: Password
+          type: string
+          writeOnly: true
+      required:
+      - username
+      - password
+      title: Login
+      type: object
+    ManagedMissing:
+      type: object
+      required:
+      - missing
+      properties:
+        missing:
+          type: array
+          items:
+            type: string
+            pattern: ^[0-9a-f]{64}$
+    ManagedDigest:
+      type: object
+      required:
+      - sha256
+      properties:
+        sha256:
+          type: string
+          pattern: ^[0-9a-f]{64}$
+    ManagedFile:
+      type: object
+      required:
+      - sha256
+      - size
+      properties:
+        size:
+          type: integer
+          minimum: 0
+        sha256:
+          type: string
+          pattern: ^[0-9a-f]{64}$
+    ManagedBlob:
+      type: object
+      required:
+      - sha256
+      - size
+      - data
+      properties:
+        size:
+          type: integer
+          minimum: 0
+        sha256:
+          type: string
+          pattern: ^[0-9a-f]{64}$
+        data:
+          type: string
+          contentEncoding: base64
+    ManagedOutputs:
+      oneOf:
+      - type: object
+        required:
+        - files
+        properties:
+          files:
+            type: object
+            additionalProperties:
+              $ref: '#/components/schemas/ManagedBlob'
+      - type: object
+        required:
+        - offset
+        - sha256
+        - data
+        properties:
+          data:
+            type: string
+          offset:
+            type: integer
+            minimum: 0
+          sha256:
+            type: string
+            pattern: ^[0-9a-f]{64}$
+    ManagedRetired:
+      type: object
+      required:
+      - id
+      - state
+      properties:
+        id:
+          type: string
+          format: uuid
+        state:
+          const: retired
+    ManagedLogs:
+      type: object
+      required:
+      - size
+      - data
+      - complete
+      - truncated
+      properties:
+        size:
+          type: integer
+          minimum: 0
+        data:
+          type: string
+          contentEncoding: base64
+        complete:
+          type: boolean
+        truncated:
+          type: boolean
+        final_snapshot:
+          type: boolean
+    ManagedChoice:
+      type: object
+      properties:
+        provider:
+          type: string
+        model:
+          type: string
+        probe:
+          type:
+          - string
+          - 'null'
+        recent_image_hint:
+          type:
+          - boolean
+          - 'null'
+        initial_launch:
+          type:
+          - boolean
+          - 'null'
+        gpu_count:
+          type: integer
+        consecutive_probes:
+          type: boolean
+        hourly_usd:
+          type:
+          - string
+          - number
+        estimated_job_usd:
+          type:
+          - string
+          - number
+    ManagedItem:
+      type: object
+      required:
+      - state
+      properties:
+        state:
+          type: string
+        log_tail:
+          type: string
+        reason:
+          type: string
+        failure_stage:
+          type:
+          - string
+          - 'null'
+        failure_reason:
+          type:
+          - string
+          - 'null'
+        exit_code:
+          type:
+          - integer
+          - 'null'
+        launch_width:
+          type:
+          - integer
+          - 'null'
+        setup_exit_code:
+          type:
+          - integer
+          - 'null'
+        ready_seconds:
+          type:
+          - number
+          - 'null'
+        command_seconds:
+          type:
+          - number
+          - 'null'
+        elapsed_seconds:
+          type:
+          - number
+          - 'null'
+        queue_wait_seconds:
+          type:
+          - number
+          - 'null'
+        first_step_done_upper_seconds:
+          type:
+          - number
+          - 'null'
+        observed_at:
+          type:
+          - number
+          - 'null'
+        checkpoint_at:
+          type:
+          - number
+          - 'null'
+        retries:
+          type: integer
+        transferred_bytes:
+          type: integer
+        reused_bytes:
+          type: integer
+        warm:
+          type: boolean
+        early_stage_used:
+          type: boolean
+        recovered:
+          type: boolean
+        shared_setup_reused:
+          type: boolean
+        log_truncated:
+          type: boolean
+        outputs:
+          type: object
+          additionalProperties:
+            $ref: '#/components/schemas/ManagedFile'
+        missing_outputs:
+          type: object
+          additionalProperties:
+            type: string
+        choice:
+          $ref: '#/components/schemas/ManagedChoice'
+        scheduling:
+          type: object
+          properties:
+            action:
+              type: string
+            reason:
+              type: string
+            max_active_leases:
+              type: integer
+        checkpoint_output:
+          type: object
+          properties:
+            path:
+              type: string
+            size:
+              type: integer
+            sha256:
+              type: string
+            part_bytes:
+              type: integer
+        stage_seconds:
+          type:
+          - number
+          - 'null'
+        first_step_upper_seconds:
+          type:
+          - number
+          - 'null'
+    ManagedReceipt:
+      type: object
+      required:
+      - id
+      - state
+      - items
+      - action
+      - billing
+      - charged_usd
+      - created_at
+      - updated_at
+      - outputs_available
+      - outputs_expired
+      properties:
+        id:
+          type: string
+          format: uuid
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/ManagedItem'
+        unknown_indices:
+          type: array
+          items:
+            type: integer
+            minimum: 0
+        undispatched_indices:
+          type: array
+          items:
+            type: integer
+            minimum: 0
+        uploaded_parts:
+          type: object
+          additionalProperties:
+            type: string
+            pattern: ^[0-9a-f]{64}$
+        state:
+          enum:
+          - uploading
+          - queued
+          - running
+          - cancelling
+          - settling
+          - completed
+          - failed
+          - cancelled
+        action:
+          type: string
+        billing:
+          type: string
+        reason:
+          type: string
+        cleanup:
+          type: string
+        max_total_usd:
+          type: string
+        workdir:
+          type: string
+        setup_workdir:
+          type: string
+        charged_usd:
+          type:
+          - string
+          - 'null'
+        name:
+          type:
+          - string
+          - 'null'
+        resolved_image:
+          type:
+          - string
+          - 'null'
+        created_at:
+          type: number
+        updated_at:
+          type: number
+        submitted_at:
+          type: number
+        started_at:
+          type: number
+        finished_at:
+          type: number
+        settling_since:
+          type: number
+        last_checked_at:
+          type: number
+        outputs_expire_at:
+          type: number
+        expires_at:
+          type: number
+        debug_until:
+          type: number
+        reused_input_bytes:
+          type: integer
+        commands_count:
+          type: integer
+        debug_seconds:
+          type: integer
+        cleanup_delayed:
+          type: boolean
+        outputs_available:
+          type: boolean
+        outputs_expired:
+          type: boolean
+        logs_enabled:
+          type: boolean
+        checkpoint_output_available:
+          type: boolean
+        checkpoint_expires_at:
+          type:
+          - number
+          - 'null'
+    ManagedList:
+      type: object
+      required:
+      - runs
+      properties:
+        runs:
+          type: array
+          items:
+            $ref: '#/components/schemas/ManagedReceipt'
+    ManagedPreview:
+      type: object
+      required:
+      - jobs
+      - dry_run
+      - binding
+      - compatible
+      - choices
+      - inventory_complete
+      - unchecked
+      - budget_parallelism
+      - initial_hold_usd
+      - max_parallel
+      - launch_width
+      - budget_limited
+      properties:
+        startup_price_basis:
+          type: string
+          description: Lowest eligible cost after host exclusions.
+        recovery_pricing:
+          type: string
+          description: How a replacement may differ from this nonbinding quote.
+        dry_run:
+          type: boolean
+        binding:
+          type: boolean
+        budget_limited:
+          type: boolean
+        inventory_complete:
+          type: boolean
+        jobs:
+          type: integer
+        gpu_count:
+          type: integer
+        max_parallel:
+          type: integer
+        command_count:
+          type: integer
+        budget_parallelism:
+          type: integer
+        lease_ttl_seconds:
+          type: integer
+        launch_width:
+          type: integer
+        input_bytes:
+          type: integer
+        max_input_bytes:
+          type: integer
+        max_checkpoint_bytes:
+          type: integer
+        max_output_bytes_per_job:
+          type: integer
+        debug_seconds:
+          type: integer
+        quoted_at:
+          type: number
+        valid_until:
+          type: number
+        reuse_estimate:
+          type: string
+        retry_scope:
+          type: string
+        max_total_usd:
+          type: string
+        initial_hold_usd:
+          type: string
+        full_parallel_hold_usd:
+          type: string
+        all_fresh_hold_usd:
+          type: string
+        estimated_total_usd:
+          type:
+          - string
+          - 'null'
+        resolved_image:
+          type:
+          - string
+          - 'null'
+        wait_reason:
+          type:
+          - string
+          - 'null'
+        admission_blocker:
+          type:
+          - string
+          - 'null'
+        compatible:
+          type:
+          - integer
+          - boolean
+        choices:
+          type: array
+          items:
+            $ref: '#/components/schemas/ManagedChoice'
+        unchecked:
+          type: array
+          items:
+            type: string
+        max_checkpoint_output_bytes:
+          type: integer
+        checkpoint_retention_seconds:
+          type:
+          - integer
+          - 'null'
+    PlacementChoice:
+      type: object
+      properties:
+        provider: {type: string}
+        model: {type: string}
+        gpu_count: {type: integer}
+        hourly_usd: {type: string}
+        estimated_job_usd: {type: [string, 'null']}
+        probe: {enum: [current, historical, unverified]}
+        stable_history: {type: boolean}
+        recent_failure: {type: boolean}
+        recent_image_hint: {type: boolean}
+        bandwidth_source: {enum: [probe, catalog, fallback]}
+        download_mbps: {type: number}
+        input_seconds: {type: number}
+        ranking_seconds: {type: number, description: Ranking estimate including input transfer. Excludes training setup.}
+        initial_launch: {type: boolean}
     LeaseRequest:
       type: object
       additionalProperties: false
       required: [gpu, max_hourly_usd, ttl_seconds]
       dependentRequired: {registry_auth: [runtime_image]}
       properties:
+        avoid_lease_id: {type: string, format: uuid, description: Exclude a previous eligible lease from this account during recovery.}
+        placement:
+          type: object
+          additionalProperties: false
+          description: Opt in to shared Compute reliability checks and time-to-start ranking. Unknown hard constraints fail closed.
+          properties:
+            clouds: {type: array, minItems: 1, items: {type: string, enum: [vast, runpod, lambda]}}
+            regions: {type: array, minItems: 1, maxItems: 100, items: {type: string, minLength: 1, maxLength: 128}}
+            countries: {type: array, minItems: 1, maxItems: 250, items: {type: string, pattern: '^[A-Z]{2}$'}}
+            min_cpu_cores: {type: integer, minimum: 1}
+            min_download_mbps: {type: integer, minimum: 1}
+            explain:
+              type: boolean
+              description: Show alternatives in preview and record the selected offer for the lease placement endpoint.
+            require_full_probe:
+              oneOf:
+                - {type: boolean}
+                - {type: string, enum: [consecutive]}
+              default: false
+              description: True requires a verified full probe on the same Vast host, GPU model and GPU count. Prefer current tests, then older successes still confirmed by the registry. The consecutive setting requires two consecutive full passes within 30 days and no recent observed failure.
+            input_bytes: {type: integer, minimum: 0, maximum: 1152921504606846976}
+            expected_seconds:
+              type: integer
+              minimum: 1
+              maximum: 2147483647
+              description: Expected command runtime. Sets the startup premium baseline to estimated billable Compute cost.
+            prefetch_bytes: {type: integer, minimum: 0, maximum: 1152921504606846976}
+            keep_warm_seconds: {type: integer, minimum: 0, maximum: 2147483647}
+            fallback_download_mbps: {type: integer, minimum: 1, maximum: 1000000000}
+            max_launch_width: {type: integer, minimum: 1, maximum: 3, description: Cap concurrent Vast startup candidates per lease.}
+            startup_premium_pct:
+              oneOf:
+                - {type: integer, minimum: 0, maximum: 1000}
+                - {type: string, enum: [fastest]}
+              description: Percent above the lowest eligible estimated cost after failed hosts are excluded. Fastest removes the relative price limit while retaining hourly caps and quality checks.
         gpu:
           type: object
           additionalProperties: false

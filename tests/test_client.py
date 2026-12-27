@@ -255,3 +255,57 @@ def test_context_rejects_bad_arguments_without_requests(api):
 def test_url_rejects_plaintext_bearer_off_loopback():
     with pytest.raises(ValueError):
         Client("http://dorbit.example", "api-key")
+
+
+@pytest.mark.parametrize("code", ["not_found", "lease_cancelled"])
+def test_uncertain_acquire_preserves_id_unless_cancellation_confirmed(api, monkeypatch, code):
+    ids = []
+
+    def lost(lease_id, body):
+        ids.append(lease_id)
+        raise httpx.ReadTimeout("No reply")
+
+    def missing(lease_id):
+        assert ids == [lease_id]
+        raise DorbitError(404, code, "Not found")
+
+    monkeypatch.setattr(api.client, "_put_lease", lost)
+    monkeypatch.setattr(api.client, "release", missing)
+    with pytest.raises(httpx.ReadTimeout) as exc, api.client.lease(**REQUIREMENTS):
+        pytest.fail()
+    notes = getattr(exc.value, "__notes__", [])
+    assert any(str(ids[0]) in note for note in notes) == (code == "not_found")
+
+
+@pytest.mark.parametrize("status,expected_attempts", [(503, 2), (429, 2), (403, 1)])
+def test_unconfirmed_release_reports_id_and_bounds_retries(api, monkeypatch, status, expected_attempts):
+    api.on_get = lambda lease: lease.update(state="ready")
+    attempts = []
+
+    def fail(lease_id):
+        attempts.append(lease_id)
+        raise DorbitError(status, "error", "Release failed")
+
+    monkeypatch.setattr(api.client, "release", fail)
+    with pytest.raises(DorbitError) as exc, api.client.lease(**REQUIREMENTS, poll_interval=0.001) as lease:
+        pass
+    assert attempts == [lease.id] * expected_attempts
+    assert str(lease.id) in exc.value.__notes__[0]
+
+
+def test_release_retry_recovers_with_same_lease(api, monkeypatch):
+    api.on_get = lambda lease: lease.update(state="ready")
+    release = api.client.release
+    attempts = []
+
+    def fail_once(lease_id):
+        attempts.append(lease_id)
+        if len(attempts) == 1:
+            raise DorbitError(503, "unavailable", "Retry")
+        return release(lease_id)
+
+    monkeypatch.setattr(api.client, "release", fail_once)
+    with api.client.lease(**REQUIREMENTS, poll_interval=0.001) as lease:
+        pass
+    assert attempts == [lease.id, lease.id]
+    assert api.leases[api.key, str(lease.id)][1]["state"] == "releasing"

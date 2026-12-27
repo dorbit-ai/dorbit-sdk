@@ -1,25 +1,106 @@
-# Dorbit Compute SDK
+# Dorbit Compute SDK for Python
 
-Use Python 3.11 or newer to manage private inference endpoints, lease GPU nodes through the [Dorbit Compute API](openapi/gpu-lease.openapi.yaml), and connect to leased nodes over SSH.
+Submit GPU jobs, lease a GPU directly or manage an inference endpoint with one Python package. **Managed Runs is in preview on Dorbit dev.** You can install the SDK, read the examples and run the local tests without an account.
 
-## Get an API key
+| Task | Python API | Who manages the GPU |
+| --- | --- | --- |
+| [Run a training project](MANAGED_RUNS.md) | `client.runs.preview()` and `client.runs.submit()` | Dorbit manages placement, execution, recovery before dispatch and cleanup. You can disconnect after acceptance. |
+| [Lease a GPU](#lease-a-gpu-node) | `client.lease()` or `client.acquire()` | You run commands and manage the lease lifetime. |
+| [Serve a model](#manage-a-serving-endpoint) | `ServingClient` | You choose a model and explicitly start and stop an endpoint. |
 
-1. Sign up at [dorbit.ai](https://dorbit.ai), verify your account, and sign in.
-2. Open **API keys** in the account menu and enter a **Key name**.
-3. Select **Serving endpoints** to manage inference endpoints, **GPU leases** to lease GPUs, or both. Click **Create key** and copy the key when it appears.
-4. Set `DORBIT_API_KEY` in your terminal. Replace `your-copied-key` with the key you copied.
-
-   ```sh
-   export DORBIT_API_KEY="your-copied-key"
-   ```
+[Managed Runs API reference](MANAGED_RUNS_REFERENCE.md) · [日本語リファレンス](MANAGED_RUNS_REFERENCE.ja.md) · [HTTP API](openapi/gpu-lease.openapi.yaml)
 
 ## Install the SDK
 
-Install the SDK from this checkout.
+Use Python 3.11 or newer. In the repository directory run `bash` first, including on macOS with zsh. Wait for the Bash prompt, then use that session for the following shell commands. Start in a fresh virtual environment. Installing from this checkout gives you `dorbit==0.2.0a2`. If you are upgrading from 0.1.0, this release adds `Client.runs` alongside the existing Lease and Serving APIs.
 
-```sh
+```bash
+python3 -c 'import sys; sys.exit(0 if sys.version_info >= (3,11) else "Python 3.11+ required")' &&
+python3 -m venv .venv &&
+source .venv/bin/activate &&
 python -m pip install .
 ```
+
+Check the installation without connecting to Dorbit. This example reads filenames on your computer and prints the files that would be included in a submission.
+
+```bash
+python - <<'PY'
+from dorbit import Client
+
+local = Client("http://127.0.0.1", "offline").runs
+print(local.preview_files("examples/training-project")["included"])
+PY
+```
+
+Expect `['train.py']`. See the [changelog](CHANGELOG.md) for release details.
+
+## Get an API key
+
+**Managed Runs uses the development service.** Each developer needs a separate dev account, its own credit balance and a dev key with **GPU leases** access. Request access from your Dorbit contact. Do not share an account, key or working directory between developers. Keys for one account can access that account’s Runs and results.
+
+Configure only your dev key in this shell. Use your secret manager or enter it at the hidden Bash prompt. Run this line by itself.
+
+```bash
+IFS= read -rs -p 'Dorbit dev API key > ' DORBIT_API_KEY
+```
+
+After entering your key, run the following block. Explicitly set the Compute URL because `Client.from_env()` defaults to production.
+
+```bash
+echo
+export DORBIT_API_KEY
+export DORBIT_COMPUTE_URL=https://dev.dorbit.ai/api
+```
+
+Review the local file list and the free preview before any paid submission. Use synthetic data. Dorbit and the selected GPU host can read your project. Never put credentials in image layers, file names, arguments or logs.
+
+## Run a training project
+
+Start with a public Dorbit PyTorch image and the included training project. No Dockerfile is required. See [choose or extend a base](examples/training-image/README.md) for MuJoCo or custom dependencies. The preview sends a file manifest and requirements without uploading file contents or renting a GPU.
+
+```python
+import os
+from dorbit import Client
+
+runs = Client("https://dev.dorbit.ai/api/compute/v1", os.environ["DORBIT_API_KEY"]).runs
+print(runs.preview_files("./examples/training-project"))  # local inspection only
+```
+
+Review the included and excluded paths, then request a quote.
+
+```python
+quote = runs.preview(
+    name="training-smoke",
+    project="./examples/training-project",
+    image="dorbitai/run-base:pytorch-2.8.0-cu128-r1",
+    command=["python", "-u", "train.py"],
+    min_disk_gib=32,
+    clouds=["vast"],
+    models=["RTX5090_PCIE_32GB"],
+    outputs=["result.json"],
+    expected_seconds=300,
+    max_hourly_usd="1.50",
+    max_total_usd="0.80",
+)
+print(quote)
+```
+
+[Follow the managed runs guide](MANAGED_RUNS.md) to check the quote, save an ID, submit a paid job, follow stdout and stderr, enable optional SSH debugging and download verified output files.
+
+### Scheduling options
+
+Most jobs can use the defaults. For a batch, `max_parallel` limits how many independent jobs can run together. Separately, `max_launch_width` limits simultaneous Vast startup candidates for **one** new lease. Setting it to 1 still allows a replacement after a failed launch. See [placement options](MANAGED_RUNS_REFERENCE.md#placement) and the [two-seed example](examples/training_batch.py).
+
+## Production credentials
+
+The following direct Lease and Serving examples use a separate production account. Open a new terminal, run `bash`, activate the environment and clear any development variables. For production, sign in at [dorbit.ai](https://dorbit.ai), accept the terms, check your balance under **Credits** and create a key under **API keys** with the required **GPU leases** or **Serving endpoints** permission. Use your secret manager to set `DORBIT_API_KEY` for that environment.
+
+```bash
+unset DORBIT_COMPUTE_URL DORBIT_SERVING_URL DORBIT_API_KEY
+export DORBIT_COMPUTE_URL=https://dorbit.ai/api
+```
+
+Set the production key **after** running the block. Starting a lease or endpoint incurs charges.
 
 ## Manage a serving endpoint
 
@@ -42,7 +123,9 @@ Use `with client.lease(...) as lease` to wait for a ready GPU and request releas
 
 `node.run(argv)` takes a list of command arguments and returns stdout, stderr and the exit code. It raises `CalledProcessError` on a nonzero exit. Use `check=False` to inspect an unsuccessful command. Set `timeout` in seconds to limit how long you wait.
 
-The [GPU example](examples/gpu.py) requests one GPU and runs `nvidia-smi -L`. Review its price limit and lease duration before running `python examples/gpu.py`.
+If release cannot be confirmed, check the original lease ID in the exception notes. Use `client.get(lease_id)` to check its state and `client.release(lease_id)` to retry release. Billing may continue while the lease remains active.
+
+The [GPU example](examples/gpu.py) requests one GPU and runs `nvidia-smi -L`. Review its price limit and lease duration before running `python examples/gpu.py --submit`. Without `--submit` the example only prints the settings.
 
 ## Resume a workflow attempt
 
@@ -72,7 +155,7 @@ Optional lease requirements include `models` and `min_disk_gib`. Changing the re
 
 ### Use your own GPU image
 
-By default Dorbit supplies the GPU image. To use your own, pass a Linux/amd64 image that starts the Dorbit SSH service. Dorbit marks the lease ready after it connects over SSH and detects the requested GPUs.
+Dorbit provides [ready-to-use base images](examples/training-image/README.md). They include the SSH service. The steps below apply when starting from an unrelated image. To use your own, pass a Linux/amd64 image that starts the Dorbit SSH service. Dorbit marks the lease ready after it connects over SSH and detects the requested GPUs.
 
 If your image already includes the SSH service, use its published digest. To add the service to an Ubuntu-based GPU image, build from the [SDK Dockerfile](examples/ssh-image/Dockerfile). Set `BASE_IMAGE` to your existing image and `IMAGE_TAG` to a repository and tag you can push to.
 
@@ -124,6 +207,8 @@ python -m pytest -q
 ```
 
 The tests run locally without a cloud account or GPU.
+
+[Contributing](CONTRIBUTING.md) · [Report a vulnerability privately](SECURITY.md)
 
 ## License
 

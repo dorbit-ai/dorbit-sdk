@@ -53,7 +53,7 @@ class ApiClient:
     def _request(self, method, path, statuses, *, body=None, retry=True):
         for attempt in range(2):
             try:
-                response = httpx.request(
+                response = getattr(self, "_send", httpx.request)(
                     method,
                     self.url + path,
                     headers={"Authorization": "Bearer " + self._key},

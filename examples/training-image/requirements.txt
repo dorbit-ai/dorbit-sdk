@@ -1,0 +1,2 @@
+# PyTorch and CUDA are already installed. Add your Python dependencies here.
+# einops==0.8.1

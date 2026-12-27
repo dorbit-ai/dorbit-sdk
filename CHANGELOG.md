@@ -1,0 +1,15 @@
+# Changelog
+
+## 0.2.0a2
+
+- Submit a GPU job or a group of commands through `Client.runs`. Managed Runs is available to invited users on the development API.
+- Inspect project files locally, preview an estimate, upload inputs and reconnect with the same Run ID. Use the original ID and unchanged inputs for transport retries.
+- Retrieve logs, verified outputs and checkpoints. Request an optional SSH debug window before submission.
+- Run `examples/gpu.py` to inspect direct lease settings. Add `--submit` to request a paid lease.
+- Existing direct Lease and Serving clients keep their APIs and default service URLs. Managed Runs examples select dev explicitly.
+- The direct lease context retries a temporary HTTP error on release once. An unconfirmed release includes the lease ID in the exception notes.
+- The package adds `pathspec` for project file selection. Use Python 3.11 or newer.
+
+## 0.1.0
+
+Initial Python client for GPU leases, SSH and Serving.

@@ -1,6 +1,6 @@
 # Create and stop a serving endpoint
 
-Set up your API key and install the SDK first. [SDK setup](../README.md#get-an-api-key)
+Set up your API key and install the SDK first. [SDK setup](../README.md#production-credentials)
 
 This example requests a one-hour quote for a model or checkpoint available to your account. Run the first two blocks in the same Python session. Choose a source, then review the price before creating a billable endpoint.
 
@@ -78,4 +78,4 @@ finally:
     print(stopped["status"])
 ```
 
-The example requests shutdown on exit. If shutdown is pending, call `client.get(endpoint_id)` again to check `status`, `cleanup_pending`, and `billing`.
+The example requests shutdown on exit. If `stop` raises an exception, charges may continue. Retry `client.stop(endpoint_id)` using the saved endpoint ID and confirm shutdown with `client.get(endpoint_id)`. If shutdown is pending, call `client.get(endpoint_id)` again to check `status`, `cleanup_pending`, and `billing`.

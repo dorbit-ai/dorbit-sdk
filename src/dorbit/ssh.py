@@ -1,6 +1,9 @@
 import base64
 import io
+import os
+import select
 import shlex
+import sys
 import time
 from collections.abc import Sequence
 from concurrent.futures import ThreadPoolExecutor
@@ -75,6 +78,57 @@ class Node:
         if check:
             result.check_returncode()
         return result
+
+    def shell(self) -> int:
+        """Attach a local POSIX terminal until the remote shell exits. Return its exit code."""
+        if os.name != "posix" or not sys.stdin.isatty() or not sys.stdout.isatty():
+            raise RuntimeError(
+                "shell() requires a POSIX terminal on stdin and stdout. Use run() for pipes."
+            )
+        import termios
+        import tty
+
+        stdin, stdout = sys.stdin.fileno(), sys.stdout.fileno()
+        sys.stdout.flush()
+
+        def dimensions():
+            width, height = os.get_terminal_size(stdout)
+            return width or 80, height or 24
+
+        width, height = dimensions()
+        term = os.environ.get("TERM") or "xterm-256color"
+        with self._ssh.get_transport().open_session() as channel:
+            channel.set_combine_stderr(True)
+            channel.get_pty(term=term, width=width, height=height)
+            channel.invoke_shell()
+            saved = termios.tcgetattr(stdin)
+            try:
+                tty.setraw(stdin, when=termios.TCSANOW)
+                readers = [stdin, channel]
+                while True:
+                    ready, _, _ = select.select(readers, [], [], 0.2)
+                    if channel in ready:
+                        data = channel.recv(32768)
+                        if not data:
+                            return channel.recv_exit_status()
+                        pending = memoryview(data)
+                        while pending:
+                            pending = pending[os.write(stdout, pending) :]
+                    if stdin in ready:
+                        data = os.read(stdin, 8192)
+                        if data:
+                            channel.sendall(data)
+                        else:
+                            channel.shutdown_write()
+                            readers.remove(stdin)
+                    size = dimensions()
+                    if size != (width, height) and not channel.closed:
+                        width, height = size
+                        channel.resize_pty(width=width, height=height)
+            finally:
+                # Restore immediately even if a terminal is not draining its output.
+                termios.tcsetattr(stdin, termios.TCSANOW, saved)
+                termios.tcflush(stdin, termios.TCIFLUSH)
 
     def upload(self, local_path: str | Path, remote_path: str) -> None:
         with self._ssh.open_sftp() as sftp:

@@ -174,6 +174,17 @@ def ssh_node(tmp_path):
             return username == "worker" and key == public_ca
 
     async def process(session):
+        if session.command is None:
+            # A deterministic interactive peer. Never execute test keystrokes locally.
+            width, height, *_ = session.term_size
+            session.stdout.write(f"connected {session.term_type} {width}x{height}\n")
+            command = await session.stdin.readline()
+            if command.strip() == "exit":
+                session.stdout.write("goodbye\n")
+                session.exit(7)
+            else:
+                session.exit(1)
+            return
         argv = shlex.split(session.command)
         if argv[:1] == ["printf"]:
             command = ["/usr/bin/printf", *argv[1:]]

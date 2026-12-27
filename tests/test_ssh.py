@@ -85,3 +85,125 @@ def test_command_drains_both_streams_and_timeouts_leave_session_usable(api, ssh_
         with pytest.raises(TimeoutExpired):
             node.run(["sleep"], timeout=0.05)
         assert node.run(["printf", "ok"]).stdout == "ok"
+
+
+@pytest.fixture
+def local_terminal(monkeypatch):
+    import os
+    from types import SimpleNamespace
+
+    from dorbit import ssh
+
+    if os.name != "posix":
+        pytest.skip("POSIX terminal needed")
+    import termios
+
+    master, slave = os.openpty()
+    try:
+        termios.tcsetwinsize(slave, (31, 89))
+        stream = SimpleNamespace(
+            isatty=lambda: True, fileno=lambda: slave, flush=lambda: None
+        )
+        monkeypatch.setattr(ssh, "sys", SimpleNamespace(stdin=stream, stdout=stream))
+        monkeypatch.setenv("TERM", "xterm")
+        yield master, slave
+    finally:
+        os.close(master)
+        os.close(slave)
+
+
+def test_shell_requests_pty_and_preserves_the_connected_node(
+    local_terminal, monkeypatch, ssh_node
+):
+    import os
+    import select
+    import termios
+    import time
+    from types import SimpleNamespace
+
+    from dorbit import ssh
+
+    master, slave = local_terminal
+    original = termios.tcgetattr(slave)
+    calls = []
+
+    def wire(self, method, path, statuses, *, body, retry):
+        assert not retry and path.endswith("/access")
+        calls.append(path)
+        return ssh_node(body["public_key"])
+
+    monkeypatch.setattr(Client, "_request", wire)
+    run = Client("https://example.invalid", "test").runs.get(uuid4())
+    with run.connect() as node:
+        deadline = time.monotonic() + 5
+
+        def poll(readers, writes, errors, timeout):
+            nonlocal sent
+            assert time.monotonic() < deadline
+            if not sent:
+                assert not termios.tcgetattr(slave)[3] & termios.ICANON
+                os.write(master, b"exit\r")
+                sent = True
+            return select.select(readers, writes, errors, timeout)
+
+        sent = False
+        monkeypatch.setattr(ssh, "select", SimpleNamespace(select=poll))
+        assert node.shell() == 7
+        assert termios.tcgetattr(slave) == original
+        assert node.run(["printf", "still connected"]).stdout == "still connected"
+    assert len(calls) == 1
+    output = b""
+    while select.select([master], [], [], 0.05)[0]:
+        output += os.read(master, 8192)
+    assert b"connected xterm 89x31" in output and b"goodbye" in output
+
+
+def test_shell_resize_and_restore_on_disconnect(local_terminal, monkeypatch):
+    import termios
+    from contextlib import nullcontext
+    from types import SimpleNamespace
+
+    from dorbit import ssh
+
+    _, slave = local_terminal
+    original = termios.tcgetattr(slave)
+    sizes = []
+    channel = SimpleNamespace(
+        set_combine_stderr=lambda value: None,
+        get_pty=lambda **kwargs: None,
+        invoke_shell=lambda: None,
+        resize_pty=lambda **kwargs: sizes.append(kwargs),
+        closed=False,
+    )
+    transport = SimpleNamespace(open_session=lambda: nullcontext(channel))
+    node = ssh.Node(SimpleNamespace(get_transport=lambda: transport))
+
+    def poll(*args):
+        if sizes:
+            raise OSError("disconnect")
+        termios.tcsetwinsize(slave, (36, 104))
+        return [], [], []
+
+    monkeypatch.setattr(ssh, "select", SimpleNamespace(select=poll))
+    with pytest.raises(OSError, match="disconnect"):
+        node.shell()
+    assert sizes == [{"width": 104, "height": 36}]
+    assert termios.tcgetattr(slave) == original
+
+
+@pytest.mark.parametrize("stdin, stdout", [(True, False), (False, True)])
+def test_shell_rejects_redirected_streams(monkeypatch, stdin, stdout):
+    from types import SimpleNamespace
+
+    from dorbit import ssh
+
+    monkeypatch.setattr(
+        ssh,
+        "sys",
+        SimpleNamespace(
+            stdin=SimpleNamespace(isatty=lambda: stdin),
+            stdout=SimpleNamespace(isatty=lambda: stdout),
+        ),
+    )
+    with pytest.raises(RuntimeError, match="terminal"):
+        ssh.Node(None).shell()

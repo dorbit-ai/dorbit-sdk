@@ -5,3 +5,17 @@ __pycache__/
 *.py[cod]
 dist/
 build/
+*.egg-info/
+.env
+.env.*
+*.id
+serving-request*.json
+*.pem
+*.key
+*.pt
+*.pth
+*.safetensors
+*.part
+results/
+saved-*/
+.DS_Store
