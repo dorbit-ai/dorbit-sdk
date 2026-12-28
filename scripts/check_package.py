@@ -23,7 +23,6 @@ SOURCE_FILES = {
     "MANAGED_RUNS_REFERENCE.md",
     "README.md",
     "SECURITY.md",
-    "examples/gpu.py",
     "examples/large_inputs.py",
     "examples/serving-endpoint.md",
     "examples/ssh-image/Dockerfile",
