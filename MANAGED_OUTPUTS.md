@@ -130,7 +130,7 @@ Starting a download can keep one previous S3 snapshot version available for up t
 
 Retention starts at the **start of settlement**, including failure and cancellation. `output_retention_seconds` defaults to 86,400 seconds and accepts 3,600–604,800 seconds. Check `outputs_expire_at` in Unix seconds. Results can expire while `run.wait()` is still polling. Logs and periodic snapshots have their own 24-hour window. Keep a backup.
 
-Once settled, `run.retire()` permanently retires the ID, revokes new downloads and queues deletion of stored versions and incomplete uploads. Physical cleanup can take longer. Previously signed URLs may work until expiry or deletion. Retirement leaves [provider staging](MANAGED_RUNS_REFERENCE.md#provider-staging) and local downloads intact.
+Once settled, `run.retire()` permanently retires the ID, revokes new downloads and queues deletion of stored versions and incomplete uploads. Physical cleanup can take longer. Previously signed URLs may work until expiry or deletion. Retiring the Run that created a retained S3 upload stops new reuse of that upload. Existing borrowers can finish. GPU volumes and local downloads survive retirement. Revoke [staged copies](MANAGED_RUNS_REFERENCE.md#provider-staging) separately.
 
 S3 objects use private, versioned storage with server-side encryption. Dorbit checks Run ownership before issuing grants. The GPU receives short-lived permission for specific upload parts. The SDK gets signed HTTPS URLs for exact versions and keeps the Dorbit API key out of S3 requests. Anyone holding a signed URL can use its permissions while valid. Keep URLs out of logs. The service, storage provider and selected GPU host must be trusted. Output files and snapshots do not receive log redaction.
 
