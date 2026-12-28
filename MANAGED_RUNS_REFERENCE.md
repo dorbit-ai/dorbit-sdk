@@ -576,11 +576,11 @@ For an HTTP error, catch `dorbit.DorbitError` and inspect `exc.status`, `exc.cod
 | `400` `no_affordable_plan` `invalid_value` | Check the hourly and total limits, estimated duration and placement filters. For invalid arguments, inspect `exc.param` when present. |
 | `401` `403` | Check dev URL, key and `leases` scope. `logs_disabled` and `debug_disabled` describe Run settings. Changing credentials cannot enable those features on an existing Run. |
 | `402` `insufficient_credits` | Available balance must cover concurrent Run limits. Wait for settlement or adjust the proposed budget. |
-| `404` `run_not_found` `output_not_found` | Verify the account, UUID, job index and file availability. |
+| `404` `run_not_found` `output_not_found` | Verify the account, UUID, job index and file availability. An expired file generally returns `output_not_found`. Check `outputs_expired` in the Run status. |
 | `409` `run_conflict` `inputs_incomplete` `run_expired` | Check for changed settings or missing uploads. An ID retired by `retire()` cannot be reused. |
 | `409` `output_storage_unavailable` | This request needs S3 output storage. Check the deployment before submitting. |
 | `409` `snapshot_in_use` | A download still pins an older snapshot. Retry later. |
-| `410` `snapshot_replaced` `outputs_expired` | Restart a snapshot download from the latest version if available. Expired outputs cannot be recovered via the API. |
+| `410` `snapshot_replaced` `outputs_expired` | Restart a replaced snapshot download from the latest version if available. A direct download grant may return `outputs_expired` when the retention window closes during signing. Expired files cannot be recovered via the API. |
 | `413` `outputs_too_large` `snapshot_too_large` | Use `download_outputs()` or `download_snapshot()` to stream files. |
 | `429` `output_capacity` | Wait for cleanup or retire settled Runs after saving their files. |
 | `409` `debug_unavailable` `run_active` | Check that the debug window is open. Wait for settlement before retirement. |
