@@ -131,6 +131,11 @@ immediately. Use `runs.delete_staging(staging_id)` to revoke that dataset and
 
 ## Understand the trust boundary
 
+Read [Dorbit’s access commitments](https://dev.dorbit.ai/api/terms/managed-runs#access)
+and the [provider directory](https://dev.dorbit.ai/api/terms/cloud-providers#providers).
+Use only public or synthetic workloads on dev. A private image does not hide
+its contents from a privileged host administrator.
+
 Dorbit's service and the chosen GPU host can read your project, environment,
 models and outputs. A privileged provider or a compromised image can read
 process memory and files. Only send private work to a provider and image you

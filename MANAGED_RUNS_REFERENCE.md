@@ -12,7 +12,7 @@ Use the Python SDK to submit GPU work to the Dorbit dev service and retrieve it 
 
 ## Client and authentication
 
-The service and selected GPU hosts can read staged files. Use public or synthetic workloads on the dev service. See the [Managed Runs terms](https://dev.dorbit.ai/api/terms/managed-runs). Keep keys out of source files, images, commands and logs.
+The service and selected GPU hosts can read staged files. Use public or synthetic workloads on the dev service. See the [Managed Runs terms](https://dev.dorbit.ai/api/terms/managed-runs) and [cloud provider terms and data access](https://dev.dorbit.ai/api/terms/cloud-providers#providers). Keep keys out of source files, images, commands and logs.
 
 ```python
 import os
