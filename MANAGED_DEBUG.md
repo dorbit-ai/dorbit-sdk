@@ -186,3 +186,10 @@ Cancellation and loss of authorization can take several seconds to disconnect
 an active session. A known deadline also sets a connection timer. Revoking
 an API token prevents new grants through that token. Existing sessions are
 bound to the Run and lease, so cancel the Run to stop them.
+
+
+## Distinguish a lost connection from a failed command
+
+Check `items[].infrastructure_reason`, `exit_code`, `missing_outputs` and the Run’s `action` together. With `container_exited`, Vast reported that the assigned container exited. The physical machine may still be healthy. With `node_lost`, the assigned instance became unavailable. An observation does not establish when or why an instance stopped. If the command returned zero and a file is missing, retrieve any available files before deciding whether to repeat work. If the outcome is unknown, check for external effects first.
+
+For support, provide the Run ID and affected command index. Dorbit can correlate lease observations with connection retries, transfer counts and optional resource samples. Sampling can miss short jobs or abrupt exits. Diagnostic records exclude project contents, console text, file names and credentials. Do not include keys, source files or signed URLs in a support request.

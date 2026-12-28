@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.2.0a9
+
+- Explain how to distinguish a provider-reported container exit from command failure and incomplete output delivery.
 
 - Filter Managed Runs by host CPU and RAM, inspect eligible offers, and identify provider-reported node loss separately from command and output state.
 

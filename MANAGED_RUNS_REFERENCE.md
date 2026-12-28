@@ -1,6 +1,6 @@
 # Managed Runs API reference
 
-Dorbit Compute SDK 0.2.0a8 · Python 3.11+ · HTTP API 0.8.0 · dev
+Dorbit Compute SDK 0.2.0a9 · Python 3.11+ · HTTP API 0.8.0 · dev
 
 > **Server compatibility.** Shared queues, GPU groups, 20 commands and four independent leases require a server with queue support. Install this SDK checkout to read logs for task indices 8–19. Check for `command_parallelism` in a standard preview response before using the new options.
 
@@ -261,13 +261,14 @@ job = dict(
     max_total_usd="2.50",
 )
 quote = client.runs.preview(**job)
+print(quote["host_rejections"])
 for offer in quote["choices"]:
     print(offer.get("cpu_cores"), offer.get("ram_gib"), offer["hourly_usd"])
 # Submit separately after checking availability and the credit hold.
 # run = client.runs.submit(**job)
 ```
 
-Both minimums apply to each allocated host. Commands on the same host share its capacity. Zero disables a minimum. A positive minimum excludes offers with unknown capacity. The current RunPod listing lacks per-Pod CPU and RAM, so only Vast can satisfy these filters on dev. Dorbit checks visible CPU and memory limits again before dispatch. In `choices[]` and `items[].choice`, `cpu_cores` and `ram_gib` are whole units rounded down from the offer and omitted if unknown. `host_rejections` counts CPU and RAM exclusions by reason, including unknown capacity. Other filters may also eliminate offers.
+Both minimums apply to each allocated host. Commands on the same host share its capacity. Zero disables a minimum. A positive minimum excludes offers with unknown capacity. The current RunPod listing lacks per-Pod CPU and RAM, so only Vast can satisfy these filters on dev. Dorbit checks visible CPU and memory limits again before dispatch. If capacity cannot be verified or is too low, Dorbit does not start your command on that allocation. A host rented for this check can still incur compute charges. In `choices[]` and `items[].choice`, `cpu_cores` and `ram_gib` are whole units rounded down from the offer and omitted if unknown. `host_rejections` counts exclusions by the first failing requirement. Its optional keys are `cpu_unknown`, `cpu_insufficient`, `ram_unknown` and `ram_insufficient`. Other filters may also eliminate offers.
 
 The price cap in this example can leave no eligible offers. For a three-hour estimate the default startup premium is 5%. Set it to 0 to favor the lowest eligible cost estimate. A new search after a failed launch can have a different price floor. The hourly cap still applies.
 
@@ -288,7 +289,7 @@ The price cap in this example can leave no eligible offers. For a three-hour est
 | `setup_command` | `list[str]` | `[]` | Raw setup argv, up to 128 arguments. |
 | `env` | `dict[str, str]` | `None` | Up to 32 non-secret pairs sent even on preview. Names match `[A-Za-z_][A-Za-z0-9_]{0,63}`. Avoid `DORBIT_*`, `CUDA_VISIBLE_DEVICES` and credential names or suffixes. Values ≤4,096 UTF-8 bytes without NUL. |
 | `secrets` | `dict[str, str]` | `{}` | Up to 16 credentials named `[A-Z][A-Z0-9_]{0,63}_(TOKEN\|SECRET\|PASSWORD\|KEY)`. Values 1–4,096 UTF-8 bytes without NUL. Credentials disable SSH and suppress logs by default. |
-| `registry_auth` | `dict[str, str]` | `None` | Image pull credentials with `username` and `password`. Use a pinned image and short-lived repository-scoped read token. Caps simultaneous launch width at one per lease. Sequential hosts can still read the image and pull token. SSH is disabled. Logs require explicit opt-in. |
+| `registry_auth` | `dict[str, str]` | `None` | Image pull credentials with `username` and `password`. Use a pinned image and short-lived repository-scoped read token. Caps simultaneous launch width at one per lease. Sequential hosts can still read the image and pull token. SSH is disabled. Logs require explicit opt-in. Use only public or synthetic content on dev, including in private images. |
 | `redacted_logs` | `bool` | `False` | Enable literal credential filtering and encrypted GPU capture for trusted credentialed jobs. All credentials, including registry username, must be 4–4096 UTF-8 bytes. See [limitations](MANAGED_DEBUG.md#protect-credentials-and-private-inputs). |
 | `debug_seconds` | `int` | Off | 1–600. One host, including multi-GPU pools, without credentials or automatic restarts. Enables SSH during execution and reserves extra **billable time on failure**. Success releases normally. |
 
@@ -592,6 +593,7 @@ Download the legacy `checkpoint_output` in verified 4 MiB chunks. The same resum
 | `lease_charges` | Settled compute charges by lease, in acquisition order. Each entry contains `charged_usd` and, when available, `billed_seconds` and `hourly_usd`. Jobs sharing a lease share one charge. Compute time from readiness to cutoff rounds up to full minutes. The charge is rounded to cents and capped by the hold. Use `charged_usd` for the final Run total. |
 | `items[].command_seconds` `items[].command_limit_seconds` | Seconds from job start until dispatch, and the planned supervisor limit including setup. On recovery the original deadline can further shorten execution. |
 | `items[].command_duration_seconds` | Execution time on the GPU host excluding setup and transfer. Reports the longest task for concurrent commands on one host. May be absent before completion. |
+| `items[].infrastructure_reason` | Optional observation from the assigned runtime for an unknown command outcome or an incomplete output transfer. `container_exited` means Vast reported the container had exited. `node_lost` means the assigned instance was no longer usable. Neither identifies who caused the failure. |
 | `items[].setup_exit_code` `items[].exit_code` `items[].failure_stage` `items[].missing_outputs` | A setup that ran successfully reports zero. A reused setup does not run again. Check setup and command exit codes, failure stage and uncollected files independently. Failed jobs can have usable files. |
 | `logs_enabled` `workdir` `setup_workdir` `debug_until` | Log availability, project paths relative to the SSH home, and the failure inspection deadline in Unix seconds when applicable. |
 | `items[].outputs` | Available relative paths mapped to `size` in bytes, `sha256` and, for S3 files, `storage="s3"`. A file can appear before the job or Run finishes. |
@@ -600,7 +602,7 @@ Download the legacy `checkpoint_output` in verified 4 MiB chunks. The same resum
 | `items[].checkpoint_at` `ancillary_expires_at` | Latest saved snapshot time when available, and expiry for periodic snapshots and logs, in Unix seconds. |
 | `checkpoint_output_available` `checkpoint_expires_at` | Availability and expiry of the separate legacy final checkpoint. |
 
-If the provider reports a lost host, the affected job may include `infrastructure_reason="node_lost"`. An unknown command outcome still requires checking side effects before retrying. Exit code 0 confirms command success even if an output transfer failed. Inspect `missing_outputs` separately. See [checkpoint recovery](MANAGED_RECOVERY.md) for opt-in retries.
+The underlying Lease may still report `node_lost` for either case. The provider observation can arrive after an earlier transfer or connection failure. Check for side effects before retrying an unknown outcome. Exit code 0 means the command reported success. It does not confirm output delivery. Inspect `missing_outputs` separately. See [checkpoint recovery](MANAGED_RECOVERY.md) for opt-in retries.
 
 <a id="recovery"></a>
 
