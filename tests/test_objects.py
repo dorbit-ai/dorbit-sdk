@@ -4,15 +4,23 @@ import base64
 import hashlib
 import http.client
 import io
+import ipaddress
 import logging
 import os
 import re
+import ssl
+import threading
+from datetime import UTC, datetime, timedelta
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from types import SimpleNamespace
 from urllib.parse import parse_qs, urlsplit
 from uuid import uuid4
 
 import httpx
 import pytest
+from cryptography import x509
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import ec
 
 from dorbit import Client, DorbitError, _objects
 
@@ -22,6 +30,8 @@ def metadata(data):
 
 
 class Response(io.BytesIO):
+    will_close = False
+
     def __init__(self, data, status, span):
         super().__init__(data)
         self.status = status
@@ -52,6 +62,7 @@ class Download:
         self.api_calls = []
         self.grants = {}
         self.requests = []
+        self.connections = []
         self.respond = lambda name, start, end: 206
         self.ticket = lambda ticket: ticket
         self.data = lambda body: body
@@ -85,9 +96,15 @@ class Download:
         return httpx.Response(200, json=self.ticket(grant))
 
     def connect(self, hostname, timeout):
-        assert hostname == "files.s3.us-east-1.amazonaws.com" and timeout > 0
+        assert hostname in {"files.s3.us-east-1.amazonaws.com", "other.s3.amazonaws.com"}
+        assert timeout > 0
+        assert all(c.closed for c in self.connections)
 
         def request(method, path, *, headers):
+            assert not connection.closed and connection.debuglevel == 0
+            if connection.paths:
+                assert connection.response.closed
+            connection.paths.append(path)
             assert method == "GET" and path in self.grants
             assert "api-key-for-test" not in str((headers, path))
             assert not ({"cookie", "authorization", "proxy-authorization"} & {h.lower() for h in headers})
@@ -100,8 +117,13 @@ class Download:
             payload = self.data(data[start:end + 1])
             connection.response = Response(payload, status, span)
 
-        connection = SimpleNamespace(request=request, getresponse=lambda: connection.response,
-                                     close=lambda: None)
+        connection = SimpleNamespace(
+            hostname=hostname, paths=[], closed=False, debuglevel=1,
+            request=request, getresponse=lambda: connection.response,
+            set_debuglevel=lambda level: setattr(connection, "debuglevel", level),
+            close=lambda: setattr(connection, "closed", True),
+        )
+        self.connections.append(connection)
         return connection
 
 
@@ -124,10 +146,140 @@ def test_download_published_task_before_other_tasks_finish(wire, tmp_path, caplo
     assert {name: (target / name).read_bytes() for name in wire.files} == wire.files
     assert [start for name, start, _ in wire.requests if name == wire.name] == [0, 4, 8, 12]
     assert len(wire.grants) == 2
+    assert [len(c.paths) for c in wire.connections] == [4, 2]
+    assert all(c.closed for c in wire.connections)
     assert not any(name == "empty" for name, *_ in wire.requests)
     assert "storage-secret" not in caplog.text and "api-key-for-test" not in caplog.text
     with pytest.raises(FileExistsError):
         wire.run.download_outputs(target, index=1)
+
+
+def test_refresh_changes_url_and_switches_connection_only_for_new_host(wire, tmp_path):
+    def refresh(grant):
+        if len(wire.grants) > 2:
+            grant["url"] = grant["url"].replace("files.s3.us-east-1.", "other.s3.")
+        grant["expires_in"] = 5
+        return grant
+
+    wire.ticket = refresh
+    result = wire.run.download(wire.name, tmp_path / "model", index=1)
+    assert result.read_bytes() == wire.files[wire.name]
+    first, second = wire.connections
+    assert first.closed and second.closed
+    assert first.hostname == "files.s3.us-east-1.amazonaws.com"
+    assert second.hostname == "other.s3.amazonaws.com"
+    assert first.paths == list(wire.grants)[:2] and second.paths == list(wire.grants)[2:]
+
+
+def test_refresh_rejects_untrusted_url_before_reusing_connected_host(wire, tmp_path):
+    def refresh(grant):
+        if len(wire.grants) > 1:
+            return dict(grant, url="https://not-storage.invalid/key?secret")
+        return dict(grant, expires_in=5)
+
+    wire.ticket = refresh
+    with pytest.raises(ValueError, match="storage location"):
+        wire.run.download(wire.name, tmp_path / "model", index=1)
+    assert wire.requests == [(wire.name, 0, 3)]
+    assert len(wire.connections) == 1 and wire.connections[0].closed
+
+
+def test_peer_requests_close_after_each_range(wire, tmp_path, monkeypatch):
+    monkeypatch.setattr(Response, "will_close", True)
+    result = wire.run.download(wire.name, tmp_path / "model", index=1)
+    assert result.read_bytes() == wire.files[wire.name]
+    assert [len(c.paths) for c in wire.connections] == [1, 1, 1, 1]
+    assert len(wire.grants) == 1 and all(c.closed for c in wire.connections)
+
+
+def test_tls_reuses_socket_until_peer_requests_close(tmp_path, monkeypatch, capsys):
+    # Exercise the actual HTTPSConnection and HTTPResponse framing on loopback.
+    key = ec.generate_private_key(ec.SECP256R1())
+    name = x509.Name([x509.NameAttribute(x509.NameOID.COMMON_NAME, "localhost")])
+    now = datetime.now(UTC)
+    san = x509.SubjectAlternativeName([x509.IPAddress(ipaddress.ip_address("127.0.0.1"))])
+    cert = (
+        x509.CertificateBuilder().subject_name(name).issuer_name(name)
+        .public_key(key.public_key()).serial_number(x509.random_serial_number())
+        .not_valid_before(now - timedelta(minutes=1)).not_valid_after(now + timedelta(hours=1))
+        .add_extension(san, critical=False).sign(key, hashes.SHA256())
+    )
+    pem = serialization.Encoding.PEM
+    bundle = tmp_path / "loopback.pem"
+    bundle.write_bytes(cert.public_bytes(pem) + key.private_bytes(
+        pem, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()
+    ))
+    tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    tls.load_cert_chain(bundle)
+    trust = ssl.create_default_context(cadata=cert.public_bytes(pem).decode())
+    data = b"abcdefghijkl"
+    connections = []
+
+    class Handler(BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+
+        def log_message(self, *args):
+            pass
+
+        def do_GET(self):
+            connections.append(self.connection)
+            start, end = map(int, self.headers["Range"].removeprefix("bytes=").split("-"))
+            self.send_response(206)
+            self.send_header("Content-Range", f"bytes {start}-{end}/{len(data)}")
+            self.send_header("Content-Length", str(end - start + 1))
+            if start == 4:
+                self.send_header("Connection", "close")
+            self.end_headers()
+            self.wfile.write(data[start:end + 1])
+
+    with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
+        server.socket = tls.wrap_socket(server.socket, server_side=True)
+        https = http.client.HTTPSConnection
+        init = https.__init__
+
+        def loopback(self, hostname, timeout):
+            assert hostname == "files.s3.amazonaws.com"
+            init(self, "127.0.0.1", server.server_port, timeout=3, context=trust)
+
+        monkeypatch.setattr(https, "debuglevel", 1)
+        monkeypatch.setattr(https, "__init__", loopback)
+        monkeypatch.setattr(_objects, "_RANGE", 4)
+        thread = threading.Thread(target=server.serve_forever, args=(0.05,), daemon=True)
+        thread.start()
+        try:
+            url = "https://files.s3.amazonaws.com/test?signature=private"
+            ticket = dict(metadata(data), expires_in=300, version="stable", url=url)
+            result = _objects.fetch(lambda: ticket, metadata(data), tmp_path / "file", "test")
+        finally:
+            server.shutdown()
+            thread.join()
+    assert result.read_bytes() == data
+    first, second, third = connections
+    assert first is second and second is not third
+    assert "signature=private" not in str(capsys.readouterr())
+
+
+def test_short_body_with_clean_eof_reconnects_from_first_missing_byte(wire, tmp_path):
+    wire.data = lambda block: block[:2] if len(wire.requests) == 1 else block
+    result = wire.run.download(wire.name, tmp_path / "model", index=1)
+    assert result.read_bytes() == wire.files[wire.name]
+    assert [start for _, start, _ in wire.requests] == [0, 2, 6, 10]
+    assert [len(c.paths) for c in wire.connections] == [1, 3]
+
+
+@pytest.mark.parametrize("error", [BrokenPipeError, http.client.RemoteDisconnected])
+def test_stale_connection_is_discarded_and_range_retried(wire, tmp_path, error):
+    def drop_once(name, start, end):
+        if len(wire.requests) == 2:
+            raise error("closed after idle")
+        return 206
+
+    wire.respond = drop_once
+    result = wire.run.download(wire.name, tmp_path / "model", index=1)
+    assert result.read_bytes() == wire.files[wire.name]
+    assert [start for _, start, _ in wire.requests] == [0, 4, 4, 8, 12]
+    assert [len(c.paths) for c in wire.connections] == [2, 3]
+    assert all(c.closed for c in wire.connections)
 
 
 def test_single_output_refreshes_403_from_same_offset(wire, tmp_path):
@@ -138,6 +290,7 @@ def test_single_output_refreshes_403_from_same_offset(wire, tmp_path):
     assert target.read_bytes() == wire.files[wire.name]
     assert [start for _, start, _ in wire.requests] == [0, 4, 4, 8, 12]
     assert len(wire.grants) == 2
+    assert [len(c.paths) for c in wire.connections] == [2, 3]
     assert all("file=results%2Fmodel%2B1.bin" in q for path, q in wire.api_calls if path)
 
 
@@ -221,6 +374,8 @@ def test_invalid_storage_response_cannot_publish_files(wire, tmp_path, monkeypat
     assert not target.exists()
     if fault == "redirect":
         assert len(wire.requests) == 1
+    if fault == "truncated":
+        assert [len(c.paths) for c in wire.connections] == [1, 1, 1]
 
 
 @pytest.mark.parametrize("name", ["../escape", "/tmp/bad", "a\\evil", "aux.txt", "a//b", "./file"])
@@ -311,6 +466,7 @@ def test_dropped_body_refreshes_grant_from_last_written_byte(wire, tmp_path, mon
     assert target.read_bytes() == wire.files[wire.name]
     assert [(start, end) for _, start, end in wire.requests] == [(0, 3), (2, 5), (6, 9), (10, 12)]
     assert len(wire.grants) == 2
+    assert [len(c.paths) for c in wire.connections] == [1, 3]
 
 
 def test_corrupt_existing_partial_cannot_publish_mixed_output(wire, tmp_path):

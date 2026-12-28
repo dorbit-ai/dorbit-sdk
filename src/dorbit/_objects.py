@@ -2,14 +2,14 @@
 
 import base64
 import hashlib
+import http.client
 import os
 import re
 import stat
 import time
+from contextlib import closing
 from pathlib import Path
 from urllib.parse import urlsplit
-
-import http.client
 
 _RANGE = 8 * 1024**2
 
@@ -30,6 +30,50 @@ def _validate(url):
         )
     ):
         raise ValueError("Unexpected storage location")
+    return parsed
+
+
+class _RangeReader:
+    """Keep one private, same-origin HTTPS connection for one file."""
+
+    def __init__(self):
+        self.connection = None
+        self.hostname = None
+
+    def close(self):
+        if self.connection is not None:
+            self.connection.close()
+            self.connection = None
+
+    def blocks(self, url, start, end, size):
+        if url.hostname != self.hostname:
+            self.close()
+        try:
+            if self.connection is None:
+                self.hostname = url.hostname
+                self.connection = http.client.HTTPSConnection(self.hostname, timeout=60)
+                # Suppress even a process-wide http.client wire trace of the signed URL.
+                self.connection.set_debuglevel(0)
+            headers = {"Range": f"bytes={start}-{end}", "Accept-Encoding": "identity"}
+            self.connection.request("GET", url.path + "?" + url.query, headers=headers)
+            with self.connection.getresponse() as response:
+                if response.status == 206:
+                    if response.getheader("Content-Range") != f"bytes {start}-{end}/{size}":
+                        raise ValueError("Unexpected object range")
+                    remaining = end + 1 - start
+                    while block := response.read(1024**2):
+                        remaining -= len(block)
+                        if remaining < 0:
+                            raise ValueError("Excess data in output response")
+                        yield block
+                    if not remaining and not response.will_close:
+                        return
+                elif response.status not in (403, 429, 500, 502, 503, 504):
+                    raise ValueError("Unexpected storage response")
+        except (OSError, http.client.HTTPException):
+            pass
+        # A short body, stale grant or lost connection must never be reused.
+        self.close()
 
 
 def fetch(grant, meta, target, identity, *, scratch=None):
@@ -53,7 +97,7 @@ def fetch(grant, meta, target, identity, *, scratch=None):
         | getattr(os, "O_BINARY", 0)
         | getattr(os, "O_NONBLOCK", 0)
     )
-    with os.fdopen(os.open(part, flags, 0o600), "r+b") as f:
+    with os.fdopen(os.open(part, flags, 0o600), "r+b") as f, closing(_RangeReader()) as reader:
         info = os.fstat(f.fileno())
         if info.st_nlink != 1 or not stat.S_ISREG(info.st_mode):
             raise ValueError("Unsafe temporary file")
@@ -79,43 +123,16 @@ def fetch(grant, meta, target, identity, *, scratch=None):
                 version = version or ticket["version"]
                 if not version or ticket["version"] != version:
                     raise ValueError("Object version changed during transfer")
-                _validate(ticket["url"])
+                url = _validate(ticket["url"])
                 refresh = time.monotonic() + max(0, min(300, ticket["expires_in"]) - 10)
             start = f.tell()
             end = min(start + _RANGE, size) - 1
-            headers = {"Range": f"bytes={start}-{end}", "Accept-Encoding": "identity"}
-            u = urlsplit(ticket["url"])
-            # Keep credentials out of shared HTTP clients, proxy settings and INFO logs.
-            conn = http.client.HTTPSConnection(u.hostname, timeout=60)
-            try:
-                conn.request("GET", u.path + "?" + u.query, headers=headers)
-                response = conn.getresponse()
-                if response.status == 206:
-                    if (
-                        response.getheader("Content-Range")
-                        != f"bytes {start}-{end}/{size}"
-                    ):
-                        raise ValueError("Unexpected object range")
-                    while True:
-                        try:
-                            block = response.read(1024**2)
-                        except (OSError, http.client.HTTPException):
-                            break
-                        if not block:
-                            break
-                        if f.tell() + len(block) > end + 1:
-                            raise ValueError("Excess data in output response")
-                        f.write(block)
-                        sha.update(block)
-                    if f.tell() == end + 1:
-                        failures = 0
-                        continue
-                elif response.status not in (403, 429, 500, 502, 503, 504):
-                    raise ValueError("Unexpected storage response")
-            except (OSError, http.client.HTTPException):
-                pass
-            finally:
-                conn.close()
+            for block in reader.blocks(url, start, end, size):
+                f.write(block)
+                sha.update(block)
+            if f.tell() == end + 1:
+                failures = 0
+                continue
             ticket = None
             failures += 1
             if failures >= 3:
