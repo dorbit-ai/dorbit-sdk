@@ -1,6 +1,6 @@
 # Managed Runs API reference
 
-Dorbit Compute SDK 0.2.0a10 · Python 3.11+ · HTTP API 0.8.0 · dev
+Dorbit Compute SDK 0.2.0a11 · Python 3.11+ · HTTP API 0.8.0 · dev
 
 > **Server compatibility.** Shared queues, GPU groups, 20 commands and four independent leases require a server with queue support. Install this SDK checkout to read logs for task indices 8–19. Check for `command_parallelism` in a standard preview response before using the new options.
 
@@ -236,7 +236,7 @@ After reviewing the quote, `run = client.runs.submit(**job)` starts paid work. U
 | `gpus_per_command` | `int` | Automatic | GPUs per command on a shared host. Defaults to 1 for multiple commands. Must evenly divide `gpu_count`. Supply at least one command per GPU group to avoid paying for unused GPUs. A single launcher always gets all GPUs. |
 | `startup_premium_pct` | `int / "fastest"` | Automatic | 0–1,000% premium over the lowest eligible job estimate to favor faster startup. Default 70 for up to 300 seconds of estimated work per lease, otherwise 5. On a shared host this includes all estimated waves. `"fastest"` removes this relative limit. Absolute caps remain in force. |
 | `require_full_probe` | `bool / "consecutive"` | Automatic | Require a passing full host probe, or consecutive passes with `"consecutive"`. Defaults to `True` for `clouds=["vast"]` alone, otherwise `False`. |
-| `clouds` | `list[str] / tuple` | `()` | Up to 5 allowed providers from `vast`, `runpod`, `lambda`, `hyperstack`, `salad`. An empty list or tuple uses the server defaults. |
+| `clouds` | `list[str] / tuple` | `()` | Up to 3 providers from `vast`, `runpod`, `lambda`. An empty list or tuple uses the server defaults. |
 | `models` | `list[str]` | `[]` | Up to 32 distinct canonical GPU keys such as `RTX5090_PCIE_32GB`. |
 | `countries` | `list[str]` | `[]` | Up to 64 two-letter uppercase country codes such as `US`. |
 | `regions` | `list[str]` | `[]` | Up to 64 provider region names. |
@@ -247,7 +247,7 @@ After reviewing the quote, `run = client.runs.submit(**job)` starts paid work. U
 
 ### Choose a cloud
 
-Set `clouds=["hyperstack"]` to request only Hyperstack. With several names, Dorbit can choose any eligible provider on the list. Order gives no priority. Use a separate preview per provider to compare offers for the same command.
+Set `clouds=["vast"]` to request only Vast. With several names, Dorbit can choose any eligible provider on the list. Order gives no priority. Use a separate preview per provider to compare offers for the same command.
 
 ```python
 from dorbit import DorbitError
@@ -260,7 +260,7 @@ job = dict(
     max_hourly_usd="1.50",
     max_total_usd="1.00",
 )
-for provider in ("hyperstack", "salad"):
+for provider in ("vast", "runpod"):
     try:
         quote = runs.preview(**job, clouds=[provider])
     except DorbitError as exc:
@@ -268,12 +268,12 @@ for provider in ("hyperstack", "salad"):
         continue
     print(provider, quote["compatible"], quote["wait_reason"], quote["choices"])
 # After checking a matching quote, submit one paid Run explicitly.
-# run = runs.submit(**job, clouds=["hyperstack"])
+# run = runs.submit(**job, clouds=["vast"])
 ```
 
-On dev, the default pool is Vast and RunPod. Hyperstack and SaladCloud require explicit selection, a supporting deployment and an enabled account. Lambda also depends on deployment configuration. A preview can reject an unavailable provider or show no compatible offers. Check `admission_blocker`, the GPU model and the credit hold before submitting. The selected provider appears in `items[].choice.provider` when a choice is available. These options apply to Managed Runs. The direct Lease API has its own provider list.
+On dev, the default pool is Vast and RunPod. Lambda requires a deployment that enables it. Managed Runs and direct leases accept the same provider names. An unsupported name invalidates the entire request, even when other names are valid. A valid provider can still have no eligible offers. Check `admission_blocker`, the GPU model and the credit hold before submitting. The selected provider appears in `items[].choice.provider` when available.
 
-Use only public or synthetic workloads on dev. If the list includes Hyperstack or SaladCloud, specify a public `image` or `runtime_image` and omit `registry_auth`. These clouds allow more time for startup, which can increase the initial hold. If the list includes SaladCloud, omit `secrets` and SSH debugging. SaladCloud hosts support one GPU each. Plan for interruptions. Automatic restart from checkpoints requires Vast. Provider-local input volumes are available only on eligible Vast and RunPod hosts. See [input reuse](#parameters) for the separate S3 upload cache.
+Use only public or synthetic workloads on dev. Automatic restart from checkpoints requires Vast. Provider-local input volumes are available only on eligible Vast and RunPod hosts. See [input reuse](#parameters) for the separate S3 upload cache.
 
 ### Choose a host for a longer batch
 

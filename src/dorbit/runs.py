@@ -88,10 +88,10 @@ def _prepare(
     expected_output_bytes=None,
     output_retention_seconds=None,
 ):
-    if not isinstance(clouds, (list, tuple)) or any(
-        not isinstance(name, str) or not name.strip() for name in clouds
+    if not isinstance(clouds, (list, tuple)) or len(clouds) > 3 or any(
+        not isinstance(name, str) or name not in ("vast", "runpod", "lambda") for name in clouds
     ):
-        raise ValueError("Pass clouds as a list of provider names, such as ['vast']")
+        raise ValueError("Pass clouds as a list of up to three providers from vast, runpod and lambda")
     if clouds:
         options["clouds"] = list(clouds)
     for key, value, low, high in (

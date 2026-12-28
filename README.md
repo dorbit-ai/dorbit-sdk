@@ -12,7 +12,7 @@ Submit GPU jobs, lease a GPU directly or manage an inference endpoint with one P
 
 ## Install the SDK
 
-Use Python 3.11 or newer. In the repository directory run `bash` first, including on macOS with zsh. Wait for the Bash prompt, then use that session for the following shell commands. Start in a fresh virtual environment. Installing from this checkout gives you `dorbit==0.2.0a10`. If you are upgrading from 0.1.0, this release adds `Client.runs` alongside the existing Lease and Serving APIs.
+Use Python 3.11 or newer. In the repository directory run `bash` first, including on macOS with zsh. Wait for the Bash prompt, then use that session for the following shell commands. Start in a fresh virtual environment. Installing from this checkout gives you `dorbit==0.2.0a11`. If you are upgrading from 0.1.0, this release adds `Client.runs` alongside the existing Lease and Serving APIs.
 
 ```bash
 python3 -c 'import sys; sys.exit(0 if sys.version_info >= (3,11) else "Python 3.11+ required")' &&
@@ -89,7 +89,7 @@ print(quote)
 
 ### Scheduling options
 
-Use `clouds=["vast"]` to restrict a Managed Run to Vast, or `clouds=["vast", "runpod"]` to let Dorbit select between them. For [Hyperstack and SaladCloud](MANAGED_RUNS_REFERENCE.md#choose-a-cloud), check access and preview the job with the same provider filter you plan to submit.
+Use `clouds=["vast"]` to restrict a Managed Run to Vast, or `clouds=["vast", "runpod"]` to let Dorbit select between them. To [compare clouds](MANAGED_RUNS_REFERENCE.md#choose-a-cloud), preview the job separately for each provider and submit with the same filter.
 
 For a batch, `max_parallel` limits how many independent jobs can run together. Separately, `max_launch_width` limits simultaneous Vast startup candidates for **one** new lease. Setting it to 1 still allows a replacement after a failed launch. See [placement options](MANAGED_RUNS_REFERENCE.md#placement) and the [two-seed example](examples/training_batch.py).
 

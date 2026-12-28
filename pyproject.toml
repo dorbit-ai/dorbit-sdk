@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "dorbit"
-version = "0.2.0a10"
+version = "0.2.0a11"
 description = "Dorbit Compute SDK for Python. Submit managed GPU jobs, lease GPU nodes and manage inference endpoints."
 readme = "README.md"
 license = "Apache-2.0"

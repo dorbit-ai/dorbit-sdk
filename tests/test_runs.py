@@ -1311,10 +1311,10 @@ def test_invalid_host_minimum_before_io(key, bad):
 
 @pytest.mark.parametrize("clouds", [
     (),
-    ["hyperstack"],
-    ["salad"],
-    ("salad", "runpod"),
-    ["vast", "runpod", "lambda", "hyperstack", "salad"],
+    ["vast"],
+    ["runpod"],
+    ("vast", "runpod"),
+    ["vast", "runpod", "lambda"],
 ])
 def test_provider_limits_match_in_preview_and_submission(monkeypatch, clouds):
     from conftest import validate
@@ -1342,7 +1342,10 @@ def test_provider_limits_match_in_preview_and_submission(monkeypatch, clouds):
             assert "clouds" not in body
 
 
-@pytest.mark.parametrize("clouds", ["salad", "", None, [" "], ["vast", 1], {}])
+@pytest.mark.parametrize("clouds", [
+    "vast", "", None, [" "], ["vast", 1], {}, ["vast"] * 4,
+    ["salad"], ["hyperstack"], ["vast", "salad"], ("hyperstack", "runpod"),
+])
 def test_malformed_provider_list_is_never_sent(monkeypatch, clouds):
     monkeypatch.setattr(Client, "_request", lambda *a, **k: pytest.fail("sent request"))
     runs = Client("https://example.invalid", "fixture").runs

@@ -1149,10 +1149,8 @@ components:
             - vast
             - runpod
             - lambda
-            - hyperstack
-            - salad
             type: string
-          maxItems: 5
+          maxItems: 3
           title: Clouds
           type: array
         countries:
@@ -2422,10 +2420,8 @@ components:
             - vast
             - runpod
             - lambda
-            - hyperstack
-            - salad
             type: string
-          maxItems: 5
+          maxItems: 3
           title: Clouds
           type: array
         countries:

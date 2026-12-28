@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.0a11
+
+- Remove Hyperstack and SaladCloud from Managed Runs. Direct leases continue to accept only Vast, RunPod and Lambda. Preview and submit now reject unsupported names before sending a request, even if the list includes another valid provider. Existing Runs remain readable by ID.
+
 ## 0.2.0a10
 
 - Expose the existing `clouds` option directly on Managed Runs preview and submission. The bundled schema includes Hyperstack and SaladCloud for deployments and accounts that enable them. Direct leases are unchanged.
