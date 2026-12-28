@@ -104,8 +104,12 @@ With redacted logging, each secret, registry username and password must be
 The GPU supervisor encrypts log segments with a per-dispatch AES-GCM key.
 The service decrypts them in memory and masks literal matches with asterisks
 before saving the stream. It can also mask a partial match at a lost boundary.
-GPU Python must have `cryptography` installed before setup. If encryption is
-unavailable the job can run without logs and the final snapshot is unconfirmed.
+Before setup, the helper looks for working AES-GCM support in isolated Python
+3.9 or newer. It tries `python3` on PATH, `/usr/bin/python3` and
+`/opt/conda/bin/python3`. Install `cryptography` in at least one of these
+interpreters. This check does not switch the Python used by your training
+command. If encryption is unavailable the job can run without logs and the
+final log snapshot is unconfirmed.
 
 Literal filtering cannot prevent deliberate exfiltration. Encoded credentials,
 values split across streams, derived tokens, filenames, arguments, network
