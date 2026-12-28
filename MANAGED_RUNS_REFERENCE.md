@@ -262,7 +262,7 @@ job = dict(
 )
 quote = client.runs.preview(**job)
 for offer in quote["choices"]:
-    print(offer["cpu_cores"], offer["ram_gib"], offer["hourly_usd"])
+    print(offer.get("cpu_cores"), offer.get("ram_gib"), offer["hourly_usd"])
 # Submit separately after checking availability and the credit hold.
 # run = client.runs.submit(**job)
 ```

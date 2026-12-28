@@ -138,8 +138,8 @@ its contents from a privileged host administrator.
 
 Dorbit's service and the chosen GPU host can read your project, environment,
 models and outputs. A privileged provider or a compromised image can read
-process memory and files. Only send private work to a provider and image you
-trust. Cache encryption protects copies at rest. It cannot guarantee physical
+process memory and files. Keep private work off dev regardless of provider or
+image. Cache encryption protects copies at rest. It cannot guarantee physical
 erasure of data, image layers, temporary files or provider backups.
 
 With `registry_auth`, the server limits startup to one simultaneous candidate
