@@ -31,8 +31,8 @@ In Python, choose a UUID before submission and persist it outside the project. W
 | Total input size on deployments with object storage | 64 GiB per Run, including explicit byte inputs |
 | File count | 4,096, subject to a 768 KiB compact manifest limit |
 | Path | Up to 256 ASCII letters, digits and `._+/-` characters |
-| Temporary S3 input space | 128 GiB per account, 1 TiB across the deployment |
-| Open upload sessions | 4 per account, 16 across the deployment |
+| Temporary S3 input space | 128 GiB per account |
+| Open upload sessions | 4 per account |
 | Unsubmitted S3 upload | 24 hours from creation, including retries |
 | Local fallback project | 320 MiB, one hour to submit |
 | Older servers | Up to 128 files and 320 MiB per project |

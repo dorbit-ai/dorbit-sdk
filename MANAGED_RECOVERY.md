@@ -34,8 +34,20 @@ job = dict(
 )
 quote = client.runs.preview(**job)
 print(quote["initial_hold_usd"], quote["funded_runtime_seconds"])
-# Submit explicitly after checking the preview.
-run = client.runs.submit(**job)
+```
+
+**The next block authorizes up to USD 3.00 of compute.** Review the estimate and project contents first. Keep the ID file outside the submitted project and reuse it only for an identical request. Use a different file for a new experiment.
+
+```python
+from pathlib import Path
+from uuid import UUID, uuid4
+
+id_file = Path("training-run.id")
+if not id_file.exists():
+    with id_file.open("x") as f:
+        f.write(str(uuid4()))
+run = client.runs.submit(run_id=UUID(id_file.read_text().strip()), **job)
+print(run.id)
 ```
 
 Only one command on Vast can request restarts. It may launch multiple GPUs. Submit independent jobs as separate Runs when they each need recovery. Pools, multiple commands and SSH debugging cannot be combined with restarts. Keep the checkpoint separate from inputs. Always write to a temporary file in the same directory, close it, then use `os.replace(temp, checkpoint)`. Include all state needed to continue, such as model, optimizer, RNG and data position. The server samples periodically, so the newest local update may be lost.

@@ -17,7 +17,9 @@ def main(argv=None):
     if args.run_id and not args.submit:
         parser.error("--run-id requires --submit")
 
-    runs = Client.from_env().runs
+    client = Client.from_env()
+    print("Compute API", client.url, flush=True)
+    runs = client.runs
     selected = runs.preview_files(args.project)
     if "train.py" not in selected["included"]:
         parser.error("Include train.py in the project root")
@@ -27,6 +29,7 @@ def main(argv=None):
         image="dorbitai/run-base:pytorch-2.8.0-cu128-r2",
         outputs=["results/"],
         expected_seconds=600,
+        timeout_seconds=1800,
         min_disk_gib=96,
         max_hourly_usd="1.50",
         max_total_usd="5.00",

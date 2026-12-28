@@ -237,13 +237,15 @@ def test_example_can_preview_and_resume_at_requested_id(monkeypatch, tmp_path, c
         preview=lambda **job: calls.append(job) or {},
         submit=lambda **job: calls.append(job) or SimpleNamespace(id=job["run_id"]),
     )
-    monkeypatch.setattr(Client, "from_env", lambda: SimpleNamespace(runs=fake))
+    monkeypatch.setattr(Client, "from_env", lambda: SimpleNamespace(runs=fake, url="https://example.invalid"))
     example = Path(__file__).parents[1] / "examples" / "large_inputs.py"
     main = runpy.run_path(str(example))["main"]
     main([str(tmp_path)])
     main([str(tmp_path), "--submit", "--run-id", str(uid)])
     assert calls[1] == dict(calls[0], run_id=uid)
-    assert str(uid) in capsys.readouterr().out
+    output = capsys.readouterr().out
+    assert str(uid) in output and "https://example.invalid" in output
+    assert calls[0]["timeout_seconds"] == 1800
 
 
 def test_control_retries_proxy_failure_and_respects_capacity(monkeypatch):
