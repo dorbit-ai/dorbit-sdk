@@ -1,6 +1,6 @@
 # Managed Runs API reference
 
-Dorbit Compute SDK 0.2.0a9 · Python 3.11+ · HTTP API 0.8.0 · dev
+Dorbit Compute SDK 0.2.0a10 · Python 3.11+ · HTTP API 0.8.0 · dev
 
 > **Server compatibility.** Shared queues, GPU groups, 20 commands and four independent leases require a server with queue support. Install this SDK checkout to read logs for task indices 8–19. Check for `command_parallelism` in a standard preview response before using the new options.
 
@@ -84,7 +84,7 @@ runs.preview(
     setup=None, requirements=None, env=None, debug_seconds=None,
     checkpoint_output=None, checkpoint_retention_seconds=None,
     output_retention_seconds=None, expected_output_bytes=None, name=None,
-    **options
+    clouds=(), **options
 )
 ```
 
@@ -102,7 +102,7 @@ runs.submit(
     image=None, setup=None, requirements=None, env=None, debug_seconds=None,
     checkpoint_output=None, checkpoint_retention_seconds=None,
     output_retention_seconds=None, expected_output_bytes=None, name=None,
-    **options
+    clouds=(), **options
 )
 ```
 
@@ -236,7 +236,7 @@ After reviewing the quote, `run = client.runs.submit(**job)` starts paid work. U
 | `gpus_per_command` | `int` | Automatic | GPUs per command on a shared host. Defaults to 1 for multiple commands. Must evenly divide `gpu_count`. Supply at least one command per GPU group to avoid paying for unused GPUs. A single launcher always gets all GPUs. |
 | `startup_premium_pct` | `int / "fastest"` | Automatic | 0–1,000% premium over the lowest eligible job estimate to favor faster startup. Default 70 for up to 300 seconds of estimated work per lease, otherwise 5. On a shared host this includes all estimated waves. `"fastest"` removes this relative limit. Absolute caps remain in force. |
 | `require_full_probe` | `bool / "consecutive"` | Automatic | Require a passing full host probe, or consecutive passes with `"consecutive"`. Defaults to `True` for `clouds=["vast"]` alone, otherwise `False`. |
-| `clouds` | `list[str]` | `[]` | Up to 3 providers from `vast`, `runpod`, `lambda`. Empty filters leave the choice open within available supply. |
+| `clouds` | `list[str] / tuple` | `()` | Up to 5 allowed providers from `vast`, `runpod`, `lambda`, `hyperstack`, `salad`. An empty list or tuple uses the server defaults. |
 | `models` | `list[str]` | `[]` | Up to 32 distinct canonical GPU keys such as `RTX5090_PCIE_32GB`. |
 | `countries` | `list[str]` | `[]` | Up to 64 two-letter uppercase country codes such as `US`. |
 | `regions` | `list[str]` | `[]` | Up to 64 provider region names. |
@@ -244,6 +244,36 @@ After reviewing the quote, `run = client.runs.submit(**job)` starts paid work. U
 | `min_ram_gib` | `int` | `0` | Minimum allocated system RAM per host in GiB, 0–65,536. Distinct from GPU memory. |
 | `min_vram_gib` | `int` | `1` | Minimum memory per GPU, 1–4,096 GiB. |
 | `min_disk_gib` | `int` | `0` | Minimum disk space, 0–65,536 GiB. If the inputs or `expected_output_bytes` reach 8 MiB, Dorbit also requires the combined input and estimated output size rounded up to GiB plus 1 GiB. Multiple independent single-GPU commands count two input copies. Allow extra space for dependencies, snapshots and scratch files. |
+
+### Choose a cloud
+
+Set `clouds=["hyperstack"]` to request only Hyperstack. With several names, Dorbit can choose any eligible provider on the list. Order gives no priority. Use a separate preview per provider to compare offers for the same command.
+
+```python
+from dorbit import DorbitError
+
+job = dict(
+    command=["nvidia-smi", "-L"],
+    image="dorbitai/run-base:pytorch-2.8.0-cu128-r2",
+    expected_seconds=30,
+    timeout_seconds=60,
+    max_hourly_usd="1.50",
+    max_total_usd="1.00",
+)
+for provider in ("hyperstack", "salad"):
+    try:
+        quote = runs.preview(**job, clouds=[provider])
+    except DorbitError as exc:
+        print(provider, exc.status, exc.code)
+        continue
+    print(provider, quote["compatible"], quote["wait_reason"], quote["choices"])
+# After checking a matching quote, submit one paid Run explicitly.
+# run = runs.submit(**job, clouds=["hyperstack"])
+```
+
+On dev, the default pool is Vast and RunPod. Hyperstack and SaladCloud require explicit selection, a supporting deployment and an enabled account. Lambda also depends on deployment configuration. A preview can reject an unavailable provider or show no compatible offers. Check `admission_blocker`, the GPU model and the credit hold before submitting. The selected provider appears in `items[].choice.provider` when a choice is available. These options apply to Managed Runs. The direct Lease API has its own provider list.
+
+Use only public or synthetic workloads on dev. If the list includes Hyperstack or SaladCloud, specify a public `image` or `runtime_image` and omit `registry_auth`. These clouds allow more time for startup, which can increase the initial hold. If the list includes SaladCloud, omit `secrets` and SSH debugging. SaladCloud hosts support one GPU each. Plan for interruptions. Automatic restart from checkpoints requires Vast. Provider-local input volumes are available only on eligible Vast and RunPod hosts. See [input reuse](#parameters) for the separate S3 upload cache.
 
 ### Choose a host for a longer batch
 
@@ -268,7 +298,7 @@ for offer in quote["choices"]:
 # run = client.runs.submit(**job)
 ```
 
-Both minimums apply to each allocated host. Commands on the same host share its capacity. Zero disables a minimum. A positive minimum excludes offers with unknown capacity. The current RunPod listing lacks per-Pod CPU and RAM, so only Vast can satisfy these filters on dev. Dorbit checks visible CPU and memory limits again before dispatch. If capacity cannot be verified or is too low, Dorbit does not start your command on that allocation. A host rented for this check can still incur compute charges. In `choices[]` and `items[].choice`, `cpu_cores` and `ram_gib` are whole units rounded down from the offer and omitted if unknown. `host_rejections` counts exclusions by the first failing requirement. Its optional keys are `cpu_unknown`, `cpu_insufficient`, `ram_unknown` and `ram_insufficient`. Other filters may also eliminate offers.
+Both minimums apply to each allocated host. Commands on the same host share its capacity. Zero disables a minimum. A positive minimum excludes offers with unknown capacity. RunPod offers without per-Pod CPU or RAM values cannot satisfy the corresponding minimum. Dorbit checks visible CPU and memory limits again before dispatch. If capacity cannot be verified or is too low, Dorbit does not start your command on that allocation. A host rented for this check can still incur compute charges. In `choices[]` and `items[].choice`, `cpu_cores` and `ram_gib` are whole units rounded down from the offer and omitted if unknown. `host_rejections` counts exclusions by the first failing requirement. Its optional keys are `cpu_unknown`, `cpu_insufficient`, `ram_unknown` and `ram_insufficient`. Other filters may also eliminate offers.
 
 The price cap in this example can leave no eligible offers. For a three-hour estimate the default startup premium is 5%. Set it to 0 to favor the lowest eligible cost estimate. A new search after a failed launch can have a different price floor. The hourly cap still applies.
 

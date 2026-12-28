@@ -1307,3 +1307,45 @@ def test_invalid_host_minimum_before_io(key, bad):
     runs = Client("https://example.invalid", "fixture").runs
     with pytest.raises(ValueError, match=key):
         runs.preview(command=["python", "train.py"], **{key: bad})
+
+
+@pytest.mark.parametrize("clouds", [
+    (),
+    ["hyperstack"],
+    ["salad"],
+    ("salad", "runpod"),
+    ["vast", "runpod", "lambda", "hyperstack", "salad"],
+])
+def test_provider_limits_match_in_preview_and_submission(monkeypatch, clouds):
+    from conftest import validate
+
+    uid = uuid4()
+    sent = []
+
+    def wire(self, method, path, statuses, *, body=None):
+        schema = "ManagedPreviewRequest" if method == "POST" else "ManagedRun"
+        validate({"$ref": "#/components/schemas/" + schema}, body)
+        sent.append((method, body))
+        return {"id": str(uid), "state": "queued"}
+
+    monkeypatch.setattr(Client, "_request", wire)
+    runs = Client("https://example.invalid", "fixture").runs
+    job = dict(command=["nvidia-smi"], clouds=clouds, expected_seconds=30,
+               max_hourly_usd="1.50", max_total_usd="1.00")
+    runs.preview(**job)
+    runs.submit(**job, run_id=uid)
+    assert [method for method, _ in sent] == ["POST", "PUT"]
+    for _, body in sent:
+        if clouds:
+            assert body["clouds"] == list(clouds)
+        else:
+            assert "clouds" not in body
+
+
+@pytest.mark.parametrize("clouds", ["salad", "", None, [" "], ["vast", 1], {}])
+def test_malformed_provider_list_is_never_sent(monkeypatch, clouds):
+    monkeypatch.setattr(Client, "_request", lambda *a, **k: pytest.fail("sent request"))
+    runs = Client("https://example.invalid", "fixture").runs
+    for operation in runs.preview, runs.submit:
+        with pytest.raises(ValueError, match="clouds"):
+            operation("nvidia-smi", clouds=clouds, inputs={"model": b"demo"})

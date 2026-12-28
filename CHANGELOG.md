@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.0a10
+
+- Expose the existing `clouds` option directly on Managed Runs preview and submission. The bundled schema includes Hyperstack and SaladCloud for deployments and accounts that enable them. Direct leases are unchanged.
+
 ## 0.2.0a9
 
 - Explain how to distinguish a provider-reported container exit from command failure and incomplete output delivery.

@@ -75,6 +75,7 @@ def _prepare(
     inputs,
     options,
     *,
+    clouds,
     project,
     image,
     setup,
@@ -87,6 +88,12 @@ def _prepare(
     expected_output_bytes=None,
     output_retention_seconds=None,
 ):
+    if not isinstance(clouds, (list, tuple)) or any(
+        not isinstance(name, str) or not name.strip() for name in clouds
+    ):
+        raise ValueError("Pass clouds as a list of provider names, such as ['vast']")
+    if clouds:
+        options["clouds"] = list(clouds)
     for key, value, low, high in (
         ("expected_output_bytes", expected_output_bytes, 0, 64 << 30),
         ("output_retention_seconds", output_retention_seconds, 3600, 604800),
@@ -887,14 +894,16 @@ class Runs:
         output_retention_seconds=None,
         expected_output_bytes=None,
         name=None,
+        clouds=(),
         **options,
     ):
-        """Send the job and manifest without credentials or file contents."""
+        """Preview without credentials or files. Use clouds=[name] for one provider."""
         body, _ = _prepare(
             command,
             commands,
             inputs,
             options,
+            clouds=clouds,
             project=project,
             image=image,
             setup=setup,
@@ -931,9 +940,10 @@ class Runs:
         output_retention_seconds=None,
         expected_output_bytes=None,
         name=None,
+        clouds=(),
         **options,
     ):
-        """Submit once. Reuse the same UUID and identical content on transport retry."""
+        """Restrict providers with clouds. Reuse the same UUID and job on retry."""
         run = self.get(uuid4() if run_id is None else run_id)
         try:
             body, chunks = _prepare(
@@ -941,6 +951,7 @@ class Runs:
                 commands,
                 inputs,
                 options,
+                clouds=clouds,
                 project=project,
                 image=image,
                 setup=setup,
