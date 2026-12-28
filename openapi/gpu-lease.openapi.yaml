@@ -1965,7 +1965,7 @@ components:
             ineligible_reason:
               type: string
               description: Present when the job cannot use provider staging. Check account access, project, minimum file sizes,
-                debug mode and credentials.
+                debug mode and provider volume capacity.
             storage_billing:
               type: string
               enum:
