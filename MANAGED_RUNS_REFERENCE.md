@@ -12,7 +12,7 @@ Use the Python SDK to submit GPU work to the Dorbit dev service and retrieve it 
 
 ## Client and authentication
 
-The service and selected GPU hosts can read staged files. Use synthetic data on the dev service. Keep keys out of source files, images, commands and logs.
+The service and selected GPU hosts can read staged files. Use public or synthetic workloads on the dev service. See the [Managed Runs terms](https://dev.dorbit.ai/api/terms/managed-runs). Keep keys out of source files, images, commands and logs.
 
 ```python
 import os
@@ -240,8 +240,36 @@ After reviewing the quote, `run = client.runs.submit(**job)` starts paid work. U
 | `models` | `list[str]` | `[]` | Up to 32 distinct canonical GPU keys such as `RTX5090_PCIE_32GB`. |
 | `countries` | `list[str]` | `[]` | Up to 64 two-letter uppercase country codes such as `US`. |
 | `regions` | `list[str]` | `[]` | Up to 64 provider region names. |
+| `min_cpu_cores` | `int` | `0` | Minimum allocated virtual CPUs per host, 0–4,096. This does not guarantee dedicated physical cores or CPU speed. |
+| `min_ram_gib` | `int` | `0` | Minimum allocated system RAM per host in GiB, 0–65,536. Distinct from GPU memory. |
 | `min_vram_gib` | `int` | `1` | Minimum memory per GPU, 1–4,096 GiB. |
 | `min_disk_gib` | `int` | `0` | Minimum disk space, 0–65,536 GiB. If the inputs or `expected_output_bytes` reach 8 MiB, Dorbit also requires the combined input and estimated output size rounded up to GiB plus 1 GiB. Multiple independent single-GPU commands count two input copies. Allow extra space for dependencies, snapshots and scratch files. |
+
+### Choose a host for a longer batch
+
+```python
+job = dict(
+    command=["python", "train.py"],
+    project="training",
+    clouds=["vast"],
+    models=["RTX5090_PCIE_32GB"],
+    min_cpu_cores=8,
+    min_ram_gib=32,
+    expected_seconds=10800,
+    startup_premium_pct=5,
+    max_hourly_usd="0.60",
+    max_total_usd="2.50",
+)
+quote = client.runs.preview(**job)
+for offer in quote["choices"]:
+    print(offer["cpu_cores"], offer["ram_gib"], offer["hourly_usd"])
+# Submit separately after checking availability and the credit hold.
+# run = client.runs.submit(**job)
+```
+
+Both minimums apply to each allocated host. Commands on the same host share its capacity. Zero disables a minimum. A positive minimum excludes offers with unknown capacity. The current RunPod listing lacks per-Pod CPU and RAM, so only Vast can satisfy these filters on dev. Dorbit checks visible CPU and memory limits again before dispatch. In `choices[]` and `items[].choice`, `cpu_cores` and `ram_gib` are whole units rounded down from the offer and omitted if unknown. `host_rejections` counts CPU and RAM exclusions by reason, including unknown capacity. Other filters may also eliminate offers.
+
+The price cap in this example can leave no eligible offers. For a three-hour estimate the default startup premium is 5%. Set it to 0 to favor the lowest eligible cost estimate. A new search after a failed launch can have a different price floor. The hourly cap still applies.
 
 <a id="environment"></a>
 
@@ -571,6 +599,8 @@ Download the legacy `checkpoint_output` in verified 4 MiB chunks. The same resum
 | `outputs_available` `outputs_expire_at` `outputs_expired` | Whether any selected files are available, their expiry in Unix seconds and whether the window closed. Retention can end before `wait()` returns. |
 | `items[].checkpoint_at` `ancillary_expires_at` | Latest saved snapshot time when available, and expiry for periodic snapshots and logs, in Unix seconds. |
 | `checkpoint_output_available` `checkpoint_expires_at` | Availability and expiry of the separate legacy final checkpoint. |
+
+If the provider reports a lost host, the affected job may include `infrastructure_reason="node_lost"`. An unknown command outcome still requires checking side effects before retrying. Exit code 0 confirms command success even if an output transfer failed. Inspect `missing_outputs` separately. See [checkpoint recovery](MANAGED_RECOVERY.md) for opt-in retries.
 
 <a id="recovery"></a>
 

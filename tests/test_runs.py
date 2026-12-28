@@ -45,6 +45,8 @@ def test_managed_run_preview_submit_and_new_client_retrieval(monkeypatch):
     runs = Client("https://example.invalid", "fixture").runs
     job = {
         "command": ["train"],
+        "min_cpu_cores": 8,
+        "min_ram_gib": 32,
         "inputs": {"dataset": payload},
         "outputs": ["policy"],
         "expected_seconds": 300,
@@ -56,6 +58,7 @@ def test_managed_run_preview_submit_and_new_client_retrieval(monkeypatch):
     run = runs.submit(**job, run_id=uid)
     assert run.id == uid and len(trace) == 5
     assert trace[4][2] == trace[0][2]
+    assert trace[0][2]["min_cpu_cores"] == 8 and trace[0][2]["min_ram_gib"] == 32
     assert b"".join(base64.b64decode(row[2]["data"]) for row in trace[2:4]) == payload
     other = Client("https://example.invalid", "new-key").runs.get(str(uid))
     assert other.wait(timeout=1)["state"] == "completed"
@@ -1297,3 +1300,10 @@ def test_bad_credentials_are_rejected_before_preview_or_upload(monkeypatch, opti
     for op in (client.runs.preview, client.runs.submit):
         with pytest.raises(ValueError):
             op("train",inputs={"data":b"sample"},**options)
+
+@pytest.mark.parametrize("key,bad", [("min_cpu_cores", True), ("min_cpu_cores", 4097),
+                                     ("min_ram_gib", -1), ("min_ram_gib", "8")])
+def test_invalid_host_minimum_before_io(key, bad):
+    runs = Client("https://example.invalid", "fixture").runs
+    with pytest.raises(ValueError, match=key):
+        runs.preview(command=["python", "train.py"], **{key: bad})

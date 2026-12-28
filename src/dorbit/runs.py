@@ -129,6 +129,10 @@ def _prepare(
         raise TypeError("Pass a nonempty sequence for commands")
     if len(commands) > 20:
         raise ValueError("Use at most 20 commands per Run")
+    for key, limit in (("min_cpu_cores", 4096), ("min_ram_gib", 65536)):
+        minimum = options.get(key, 0)
+        if type(minimum) is not int or not 0 <= minimum <= limit:
+            raise ValueError(f"{key} must be an integer from 0 to {limit}")
     timeout = options.get("timeout_seconds")
     if timeout is not None and (type(timeout) is not int or not 1 <= timeout <= 86400):
         raise ValueError("timeout_seconds must be an integer from 1 to 86400")

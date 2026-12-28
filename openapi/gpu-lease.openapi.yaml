@@ -1168,6 +1168,18 @@ components:
           maxItems: 64
           title: Regions
           type: array
+        min_cpu_cores:
+          default: 0
+          maximum: 4096
+          minimum: 0
+          title: Min Cpu Cores
+          type: integer
+        min_ram_gib:
+          default: 0
+          maximum: 65536
+          minimum: 0
+          title: Min Ram Gib
+          type: integer
         min_vram_gib:
           default: 1
           maximum: 4096
@@ -2163,6 +2175,7 @@ components:
             regions: {type: array, minItems: 1, maxItems: 100, items: {type: string, minLength: 1, maxLength: 128}}
             countries: {type: array, minItems: 1, maxItems: 250, items: {type: string, pattern: '^[A-Z]{2}$'}}
             min_cpu_cores: {type: integer, minimum: 1}
+            min_ram_gib: {type: integer, minimum: 1}
             min_download_mbps: {type: integer, minimum: 1}
             explain:
               type: boolean
@@ -2426,6 +2439,18 @@ components:
           maxItems: 64
           title: Regions
           type: array
+        min_cpu_cores:
+          default: 0
+          maximum: 4096
+          minimum: 0
+          title: Min Cpu Cores
+          type: integer
+        min_ram_gib:
+          default: 0
+          maximum: 65536
+          minimum: 0
+          title: Min Ram Gib
+          type: integer
         min_vram_gib:
           default: 1
           maximum: 4096

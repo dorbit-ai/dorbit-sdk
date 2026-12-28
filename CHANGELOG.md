@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Filter Managed Runs by host CPU and RAM, inspect eligible offers, and identify provider-reported node loss separately from command and output state.
+
 - Document account-scoped S3 input reuse across Managed Runs, its fixed expiry and the shared deletion API for uploads and provider volumes. Existing multipart clients can reuse matching uploads on supported servers.
 - Show how to interpret estimated input preparation, launch priority and verified GPU cache hits separately.
 
