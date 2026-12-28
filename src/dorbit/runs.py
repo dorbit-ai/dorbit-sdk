@@ -175,6 +175,30 @@ def _prepare(
     options["commands"] = [_argv(cmd) for cmd in commands]
     if env is not None:
         options["env"] = _environment(env, options.get("secrets") or {})
+    credentials = options.get("secrets", {})
+    if (
+        not isinstance(credentials, dict)
+        or len(credentials) > 16
+        or any(
+            not isinstance(k, str)
+            or not re.fullmatch(r"[A-Z][A-Z0-9_]{0,63}_(TOKEN|SECRET|PASSWORD|KEY)", k)
+            or not isinstance(v, str)
+            or not 0 < len(v.encode()) <= 4096
+            or "\x00" in v
+            for k, v in credentials.items()
+        )
+    ):
+        raise ValueError("Use up to 16 credential variables such as HF_TOKEN")
+    auth = options.get("registry_auth")
+    if auth is not None and (
+        not (image or options.get("runtime_image"))
+        or not isinstance(auth, dict)
+        or auth.keys() != {"username", "password"}
+        or not all(isinstance(v, str) for v in auth.values())
+        or not re.fullmatch(r"[^:\x00-\x1f\x7f]{1,512}", auth["username"])
+        or not re.fullmatch(r"[^\x00-\x1f\x7f]{1,65536}", auth["password"])
+    ):
+        raise ValueError("Bind a registry username and password to an image")
     if type(options.get("redacted_logs", False)) is not bool:
         raise ValueError("redacted_logs must be a boolean")
     if options.get("redacted_logs"):

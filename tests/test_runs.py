@@ -247,7 +247,7 @@ def test_project_preview_nested_ignores_and_private_files(monkeypatch, tmp_path)
         commands=["python train.py", ["python", "train.py", "two words"]],
         inputs={"params.json": b"{}"},
         outputs=["results/"],
-        registry_auth={"password": "none"},
+        registry_auth={"username":"demo", "password": "none"},
         secrets={"SOME_TOKEN": "none"},
     )
     (body,) = trace
@@ -1283,3 +1283,17 @@ def test_new_log_pages_disconnect_utf8_and_recovery(monkeypatch):
         run.log_page(cursor=old)
     replies.extend([page(b"failure: ", 0, 12, complete=True), page(b"oom", 9, 12, complete=True)])
     assert run.logs(attempt=0) == "failure: oom"
+
+
+@pytest.mark.parametrize("options", [
+    {"secrets":{"QA_CANARY":"fixture"}},
+    {"secrets":{"HF_TOKEN":"bad\x00value"}},
+    {"registry_auth":{"username":"demo","password":"ok"}},
+    {"image":"fixture:v1","registry_auth":{"password":"missing-user"}},
+])
+def test_bad_credentials_are_rejected_before_preview_or_upload(monkeypatch, options):
+    client=Client("https://example.invalid", "fixture")
+    monkeypatch.setattr(client,"_request",lambda *a,**kw:pytest.fail("must validate locally"))
+    for op in (client.runs.preview, client.runs.submit):
+        with pytest.raises(ValueError):
+            op("train",inputs={"data":b"sample"},**options)
