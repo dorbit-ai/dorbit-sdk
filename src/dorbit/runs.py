@@ -9,10 +9,11 @@ import re
 import time
 import warnings
 from collections.abc import Iterator
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from contextlib import contextmanager
 from copy import copy
 from dataclasses import dataclass
+from itertools import chain, islice
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from urllib.parse import urlencode
@@ -20,6 +21,7 @@ from uuid import UUID, uuid4
 
 import httpx
 
+from . import _inputs, _objects
 from ._http import ApiClient, DorbitError
 from ._project import safe_path, snapshot
 from .ssh import Node, open_node
@@ -53,7 +55,11 @@ def _environment(env, secrets):
             or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]{0,63}", key)
             or key.startswith("DORBIT_")
             or key == "CUDA_VISIBLE_DEVICES"
-            or re.search(r"(?:^|_)(TOKEN|KEY|PASSWORD|SECRET|PASSWD|APIKEY|CREDENTIALS?)$", key, re.IGNORECASE)
+            or re.search(
+                r"(?:^|_)(TOKEN|KEY|PASSWORD|SECRET|PASSWD|APIKEY|CREDENTIALS?)$",
+                key,
+                re.IGNORECASE,
+            )
             or key in secrets
             or not isinstance(value, str)
             or "\0" in value
@@ -78,7 +84,21 @@ def _prepare(
     debug_seconds,
     checkpoint_output,
     checkpoint_retention_seconds,
+    expected_output_bytes=None,
+    output_retention_seconds=None,
 ):
+    for key, value, low, high in (
+        ("expected_output_bytes", expected_output_bytes, 0, 64 << 30),
+        ("output_retention_seconds", output_retention_seconds, 3600, 604800),
+    ):
+        if value is not None:
+            if type(value) is not int or not low <= value <= high:
+                raise ValueError(f"{key} must be an integer between {low} and {high}")
+            if not options.get("outputs") or checkpoint_output is not None:
+                raise ValueError(
+                    "Use outputs without checkpoint_output to select size or retention"
+                )
+            options[key] = value
     if checkpoint_output is not None:
         options["checkpoint_output"] = safe_path(checkpoint_output)
         for selector in options.get("outputs", ()):
@@ -109,14 +129,43 @@ def _prepare(
         raise TypeError("Pass a nonempty sequence for commands")
     if len(commands) > 20:
         raise ValueError("Use at most 20 commands per Run")
+    timeout = options.get("timeout_seconds")
+    if timeout is not None and (type(timeout) is not int or not 1 <= timeout <= 86400):
+        raise ValueError("timeout_seconds must be an integer from 1 to 86400")
+    restarts = options.get("max_restarts", 0)
+    if type(restarts) is not int or not 0 <= restarts <= 2:
+        raise ValueError("max_restarts must be 0, 1 or 2")
+    if restarts:
+        checkpoint = options.get("checkpoint")
+        if (
+            len(commands) != 1
+            or options.get("clouds") != ["vast"]
+            or not checkpoint
+            or debug_seconds is not None
+        ):
+            raise ValueError(
+                "Restarts require one replay-safe command, clouds=['vast'], a checkpoint and no SSH debug"
+            )
+        if safe_path(checkpoint).startswith((".dorbit-output-", ".dorbit-setup.")):
+            raise ValueError("Reserved restart checkpoint path")
     per_command = options.get("gpus_per_command")
     count = options.get("gpu_count", 1)
     if per_command is not None:
-        if (type(count) is not int or type(per_command) is not int
-                or not 1 <= per_command <= count <= 8 or count % per_command):
+        if (
+            type(count) is not int
+            or type(per_command) is not int
+            or not 1 <= per_command <= count <= 8
+            or count % per_command
+        ):
             raise ValueError("gpus_per_command must divide gpu_count evenly")
-    if type(count) is int and len(commands) * (per_command or (count if len(commands) == 1 else 1)) < count:
-        raise ValueError("Too few commands to use this host. Reduce gpu_count or specify gpus_per_command")
+    if (
+        type(count) is int
+        and len(commands) * (per_command or (count if len(commands) == 1 else 1))
+        < count
+    ):
+        raise ValueError(
+            "Too few commands to use this host. Reduce gpu_count or specify gpus_per_command"
+        )
     if (
         checkpoint_output is not None
         and options.get("gpu_count", 1) == 1
@@ -126,11 +175,25 @@ def _prepare(
     options["commands"] = [_argv(cmd) for cmd in commands]
     if env is not None:
         options["env"] = _environment(env, options.get("secrets") or {})
+    if type(options.get("redacted_logs", False)) is not bool:
+        raise ValueError("redacted_logs must be a boolean")
+    if options.get("redacted_logs"):
+        for credentials in (
+            options.get("secrets") or {},
+            options.get("registry_auth") or {},
+        ):
+            if not isinstance(credentials, dict) or any(
+                not isinstance(v, str) or not 4 <= len(v.encode()) <= 4096
+                for v in credentials.values()
+            ):
+                raise ValueError(
+                    "Redacted logging requires credentials of 4 to 4096 bytes"
+                )
     if debug_seconds is not None:
         if type(debug_seconds) is not int or not 1 <= debug_seconds <= 600:
             raise ValueError("debug_seconds must be an integer from 1 to 600")
-        if len(commands) != 1 or options.get("gpu_count", 1) != 1:
-            raise ValueError("Debug access requires a single command and one GPU")
+        if len(commands) != 1 and count == 1:
+            raise ValueError("Debug access requires one host")
         if options.get("secrets") or options.get("registry_auth") is not None:
             raise ValueError("Debug access cannot be combined with credentials")
         options["debug_seconds"] = debug_seconds
@@ -172,14 +235,17 @@ def _prepare(
             f"Missing requirements file {requirements!r}. Include it in project or inputs, "
             "or use setup for a file already in the image."
         )
-    entries, chunks = [], []
-    for path, data in sorted((inputs or {}).items()):
-        if not isinstance(data, bytes):
-            raise TypeError("Pass input files as {relative_path: bytes}")
-        digest = hashlib.sha256(data).hexdigest()
-        entries.append({"path": path, "size": len(data), "sha256": digest})
-        chunks.append(data)
-    return {**options, "inputs": entries}, chunks
+    if restarts and any(
+        name == checkpoint
+        or name.startswith(checkpoint + "/")
+        or checkpoint.startswith(name + "/")
+        for name in inputs or {}
+    ):
+        raise ValueError("Keep the restart checkpoint separate from inputs")
+    entries, sources, checksums = _inputs.describe(inputs or {})
+    if len(entries) > 128 or sum(e["size"] for e in entries) > _inputs.RAW_BYTES:
+        options["project"] = True
+    return {**options, "inputs": entries}, (sources, checksums)
 
 
 def _upload(client, parts, uploaded=None):
@@ -201,39 +267,51 @@ def _upload(client, parts, uploaded=None):
         if saved["sha256"] != digest:
             raise ValueError("Upload checksum mismatch")
 
-    if len(parts) > 2:
-        # Keep connections scoped to this upload, including concurrent submissions.
+    parts = iter(parts)
+    first = list(islice(parts, 4))
+    if len(first) > 2:
+        # Allow one batch of read-ahead without queuing the entire project.
         client = copy(client)
-        with httpx.Client() as session, ThreadPoolExecutor(max_workers=4) as pool:
+        with httpx.Client() as session:
             client._send = session.request
-            list(pool.map(send, parts))
+            pool = ThreadPoolExecutor(max_workers=4)
+            try:
+                pending = set()
+                for item in chain(first, parts):
+                    if len(pending) >= 8:
+                        done, pending = wait(pending, return_when=FIRST_COMPLETED)
+                        for future in done:
+                            future.result()
+                    pending.add(pool.submit(send, item))
+                for future in pending:
+                    future.result()
+            finally:
+                pool.shutdown(wait=True, cancel_futures=True)
     else:
-        for item in parts:
+        for item in first:
             send(item)
 
 
-def _parts(path, data):
-    view = memoryview(data)
-    return [
-        (f"{path}/parts/{offset // _PART}", view[offset : offset + _PART])
-        for offset in range(0, len(data), _PART)
-    ]
+def _parts(path, sources):
+    for number, data in enumerate(_inputs.packed(sources, _PART)):
+        yield f"{path}/parts/{number}", data
 
 
-def _upload_project(run, manifest, chunks):
-    receipt = run.client._request(
-        "POST", run._path + "/prepare", {200}, body={"inputs": manifest}
-    )
-    blobs = {entry["sha256"]: chunk for entry, chunk in zip(manifest, chunks)}
-    missing = receipt["missing"]
+def _upload_project(run, manifest, sources, checksums, *, announce):
+    missing = _inputs.prepare(run, manifest, sources, checksums, announce=announce)
+    blobs = {entry["sha256"]: source for entry, source in zip(manifest, sources)}
     if not isinstance(missing, list) or any(
         not isinstance(digest, str) or digest not in blobs for digest in missing
     ):
         raise ValueError("Server requested an unknown project file")
-    parts = []
-    for digest in dict.fromkeys(missing):
-        parts.extend(_parts(f"{run._path}/files/{digest}", blobs[digest]))
-    _upload(run.client, parts)
+    _upload(
+        run.client,
+        (
+            part
+            for digest in dict.fromkeys(missing)
+            for part in _parts(f"{run._path}/files/{digest}", [blobs[digest]])
+        ),
+    )
 
 
 @dataclass(frozen=True)
@@ -280,7 +358,7 @@ class Run:
             raise ValueError("Checkpoint checksum mismatch")
         return data
 
-    def _poll(self, request, timeout, interval):
+    def _poll(self, request, timeout, interval, *, immediate=None):
         if not math.isfinite(interval) or interval <= 0:
             raise ValueError("Use a positive polling interval")
         if timeout is not None and (not math.isfinite(timeout) or timeout < 0):
@@ -310,6 +388,12 @@ class Run:
             else:
                 failures = 0
                 yield receipt
+                if (
+                    immediate
+                    and immediate(receipt)
+                    and (deadline is None or time.monotonic() < deadline)
+                ):
+                    continue
             if deadline is None:
                 time.sleep(interval)
             else:
@@ -325,15 +409,32 @@ class Run:
             if receipt["state"] in ("completed", "failed", "cancelled"):
                 return receipt
 
-    def _log_snapshot(self, index, stream, task):
+    def log_page(
+        self, index=0, *, stream="stdout", task=0, offset=0, cursor=None, attempt=None
+    ):
+        """Read up to 256 KiB of bytes. Save cursor and next_offset to resume this dispatch."""
+        return self._log_page(index, stream, task, offset, cursor, attempt)
+
+    def _log_page(self, index, stream, task, offset, cursor, attempt):
         if type(index) is not int or index < 0:
             raise ValueError("Expected a zero-based job index")
         if stream not in ("stdout", "stderr"):
             raise ValueError("Choose stdout or stderr")
         if type(task) is not int or not -1 <= task <= 19:
             raise ValueError("Choose -1 for setup or a zero-based task index")
-        query = urlencode({"stream": stream, "task": task})
-        row = self.client._request("GET", f"{self._path}/logs/{index}?{query}", {200})
+        query = {"stream": stream, "task": task}
+        for key, value in (("offset", offset), ("attempt", attempt)):
+            if value is not None:
+                if type(value) is not int or value < 0:
+                    raise ValueError(f"Expected a nonnegative log {key}")
+                query[key] = value
+        if cursor is not None:
+            if not isinstance(cursor, str) or not re.fullmatch(r"[a-f0-9]{64}", cursor):
+                raise ValueError("Invalid log cursor")
+            query["cursor"] = cursor
+        row = self.client._request(
+            "GET", f"{self._path}/logs/{index}?{urlencode(query)}", {200}
+        )
         data = base64.b64decode(row["data"], validate=True)
         if (
             type(row["size"]) is not int
@@ -343,50 +444,140 @@ class Run:
             or type(row["complete"]) is not bool
         ):
             raise ValueError("Invalid log snapshot")
-        if row["complete"] and row.get("final_snapshot") is False:
+        if "cursor" in row:
+            if (
+                not isinstance(row["cursor"], str)
+                or not re.fullmatch(r"[a-f0-9]{64}", row["cursor"])
+                or cursor is not None
+                and cursor != row["cursor"]
+                or any(
+                    type(row.get(k)) is not int or row[k] < 0
+                    for k in ("offset", "next_offset", "end_offset", "attempt")
+                )
+                or attempt is not None
+                and attempt != row["attempt"]
+                or row["offset"] < (offset or 0)
+                or row["offset"] + len(data) != row["next_offset"]
+                or row["next_offset"] > row["end_offset"]
+                or not data
+                and row["next_offset"] < row["end_offset"]
+            ):
+                raise ValueError("Invalid log cursor response")
+            # The legacy endpoint signals that a single snapshot cannot fit.
+            # For paged readers, only an actual gap counts as truncation.
+            row = dict(row, truncated=row["offset"] != (offset or 0))
+        elif offset is not None or cursor is not None or attempt is not None:
+            raise ValueError("This server does not support log cursors")
+        if (
+            row["complete"]
+            and row.get("final_snapshot") is False
+            and row.get("next_offset") == row.get("end_offset")
+        ):
             warnings.warn(
                 "Final log snapshot unavailable. The saved stream may be incomplete.",
                 RuntimeWarning,
                 stacklevel=3,
             )
-        return data, row["truncated"], row["complete"]
+        return dict(row, data=data)
 
-    def logs(self, index=0, *, stream="stdout", task=0) -> str:
-        """Read a UTF-8 log snapshot. Use task=-1 for setup."""
-        data, truncated, _ = self._log_snapshot(index, stream, task)
-        if truncated:
-            warnings.warn(
-                "Log truncated to the first 256 KiB. Save longer logs as output files.",
-                RuntimeWarning,
-                stacklevel=2,
-            )
-        return data.decode("utf-8", errors="replace")
-
-    def follow_logs(
-        self, index=0, *, stream="stdout", task=0, interval=2, timeout=None
-    ) -> Iterator[str]:
-        """Yield new text from the beginning of the stream until the service closes it."""
-
-        def read(run):
-            return run._log_snapshot(index, stream, task)
-
-        previous = b""
-        warned = False
-        decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
-        for data, truncated, complete in self._poll(read, timeout, interval):
-            if not data.startswith(previous):
-                raise ValueError(
-                    f"Log prefix changed for run {self.id}. Read a fresh snapshot."
-                )
-            if truncated and not warned:
+    def logs(self, index=0, *, stream="stdout", task=0, attempt=None) -> str:
+        """Read the retained UTF-8 snapshot. Use task=-1 for setup."""
+        page = self._log_page(index, stream, task, None, None, attempt)
+        end = page.get("end_offset", 0)
+        data = bytearray()
+        while True:
+            if page["truncated"]:
                 warnings.warn(
-                    "Log truncated to the first 256 KiB. Save longer logs as output files.",
+                    "Log truncated. Some older bytes are unavailable.",
                     RuntimeWarning,
                     stacklevel=2,
                 )
+            if "cursor" not in page:
+                return page["data"].decode("utf-8", errors="replace")
+            data.extend(page["data"][: max(0, end - page["offset"])])
+            if page["next_offset"] >= end:
+                return data.decode("utf-8", errors="replace")
+            page = self.log_page(
+                index,
+                stream=stream,
+                task=task,
+                offset=page["next_offset"],
+                cursor=page["cursor"],
+                attempt=page["attempt"],
+            )
+
+    def follow_logs(
+        self,
+        index=0,
+        *,
+        stream="stdout",
+        task=0,
+        interval=2,
+        timeout=None,
+        offset=0,
+        cursor=None,
+    ) -> Iterator[str]:
+        """Stream new text, retry transient disconnects, and announce replacement hosts."""
+        if type(offset) is not int or offset < 0:
+            raise ValueError("Expected a nonnegative log offset")
+        previous = b""
+        attempt = None
+        decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
+
+        def read(run):
+            try:
+                return run._log_page(
+                    index,
+                    stream,
+                    task,
+                    offset if offset or cursor else None,
+                    cursor,
+                    None,
+                )
+            except DorbitError as exc:
+                if exc.status != 409 or exc.code != "log_reset" or attempt is None:
+                    raise
+                page = run.log_page(index, stream=stream, task=task)
+                if page["attempt"] <= attempt:
+                    raise
+                return page
+
+        def pending(page):
+            return page.get("next_offset", 0) < page.get("end_offset", 0)
+
+        warned = False
+        for page in self._poll(read, timeout, interval, immediate=pending):
+            data = page["data"]
+            if "cursor" in page:
+                if attempt is not None and page["attempt"] != attempt:
+                    warnings.warn(
+                        "Run resumed on a new attempt. Following from its start.",
+                        RuntimeWarning,
+                        stacklevel=2,
+                    )
+                    decoder.reset()
+                cursor, offset, attempt = (
+                    page["cursor"],
+                    page["next_offset"],
+                    page["attempt"],
+                )
+            else:
+                if not data.startswith(previous):
+                    raise ValueError(
+                        f"Log prefix changed for run {self.id}. Read a fresh snapshot."
+                    )
+                previous, data = data, data[len(previous) :]
+            if page["truncated"] and ("cursor" in page or not warned):
+                warnings.warn(
+                    "Log truncated. Some older bytes are unavailable.",
+                    RuntimeWarning,
+                    stacklevel=2,
+                )
+                if "cursor" in page:
+                    decoder.reset()
                 warned = True
-            text = decoder.decode(data[len(previous) :], final=complete)
-            previous = data
+            complete = page["complete"] and not pending(page)
+            text = decoder.decode(data, final=complete)
             if text:
                 yield text
             if complete:
@@ -431,6 +622,8 @@ class Run:
         manifest = item.get("outputs")
         if not manifest:
             raise self._unavailable(f"No saved outputs for job {index}", state)
+        if sum(meta["size"] for meta in manifest.values()) > 16 * 1024**2:
+            raise ValueError("Use download_outputs() to stream more than 16 MiB")
         data = self.client._request("GET", f"{self._path}/outputs/{index}", {200})[
             "files"
         ]
@@ -458,7 +651,40 @@ class Run:
             raise self._unavailable(
                 f"No saved output named {name!r} for job {index}", state
             )
+        if meta.get("storage") == "s3":
+            return self._fetch(name, target, meta, index)
         return self._download(name, target, meta, index, _PART)
+
+    def _fetch(self, name, target, meta, index, *, scratch=None):
+        query = urlencode({"file": name, "direct": "true"})
+
+        def grant():
+            return self.client._request(
+                "GET", f"{self._path}/outputs/{index}?{query}", {200}
+            )
+
+        return _objects.fetch(
+            grant, meta, target, f"{self.id}.{index}.{name}", scratch=scratch
+        )
+
+    def download_snapshot(self, target, *, index=0):
+        """Download the latest verified periodic checkpoint, including during training."""
+        if type(index) is not int or index < 0:
+            raise ValueError("Expected a zero-based job index")
+        endpoint = f"{self._path}/checkpoints/{index}?direct=true"
+        first = self.client._request("GET", endpoint, {200})
+
+        def grant():
+            version = urlencode({"version": first["version"]})
+            return self.client._request("GET", endpoint + "&" + version, {200})
+
+        once = [first]
+        return _objects.fetch(
+            lambda: once.pop() if once else grant(),
+            first,
+            target,
+            f"snapshot.{self.id}.{index}",
+        )
 
     def download_checkpoint(self, target, *, index=0):
         """Resume and verify the separate final checkpoint without loading it into RAM."""
@@ -532,6 +758,45 @@ class Run:
         target = Path(target)
         if target.exists() or target.is_symlink():
             raise FileExistsError(target)
+        item, state = self._item(index)
+        manifest = item.get("outputs") or {}
+        if manifest and (
+            item.get("missing_outputs")
+            or state not in ("completed", "failed", "cancelled")
+        ):
+            warnings.warn(
+                "Only currently available outputs will be downloaded.",
+                RuntimeWarning,
+                stacklevel=2,
+            )
+        if any(meta.get("storage") == "s3" for meta in manifest.values()):
+            for name in manifest:
+                safe_path(name)
+            with TemporaryDirectory(dir=target.parent) as directory:
+                verified = []
+                for name, meta in manifest.items():
+                    path = Path(directory) / name
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    if path.exists():
+                        raise ValueError("Conflicting output paths")
+                    part = self._fetch(name, path, meta, index, scratch=target.parent)
+                    verified.append((part, path, part.lstat()))
+                for part, path, original in verified:
+                    info = part.lstat()
+                    if (
+                        path.exists()
+                        or part.is_symlink()
+                        or info.st_nlink != 1
+                        or not os.path.samestat(original, info)
+                        or info.st_size != original.st_size
+                        or info.st_ctime_ns != original.st_ctime_ns
+                    ):
+                        raise ValueError("Conflicting output paths")
+                    os.replace(part, path)
+                if target.exists() or target.is_symlink():
+                    raise FileExistsError(target)
+                os.rename(directory, target)
+            return target
         files = self.outputs(index)
         for name in files:
             safe_path(name)
@@ -591,6 +856,8 @@ class Runs:
         debug_seconds=None,
         checkpoint_output=None,
         checkpoint_retention_seconds=None,
+        output_retention_seconds=None,
+        expected_output_bytes=None,
         name=None,
         **options,
     ):
@@ -609,9 +876,13 @@ class Runs:
             debug_seconds=debug_seconds,
             checkpoint_output=checkpoint_output,
             checkpoint_retention_seconds=checkpoint_retention_seconds,
+            output_retention_seconds=output_retention_seconds,
+            expected_output_bytes=expected_output_bytes,
         )
-        body.pop("secrets", None)
-        body.pop("registry_auth", None)
+        if body.pop("secrets", None):
+            body["has_secrets"] = True
+        if body.pop("registry_auth", None) is not None:
+            body["has_registry_auth"] = True
         return self._client._request("POST", "/runs/preview", {200}, body=body)
 
     def submit(
@@ -629,6 +900,8 @@ class Runs:
         debug_seconds=None,
         checkpoint_output=None,
         checkpoint_retention_seconds=None,
+        output_retention_seconds=None,
+        expected_output_bytes=None,
         name=None,
         **options,
     ):
@@ -649,11 +922,13 @@ class Runs:
                 debug_seconds=debug_seconds,
                 checkpoint_output=checkpoint_output,
                 checkpoint_retention_seconds=checkpoint_retention_seconds,
+                output_retention_seconds=output_retention_seconds,
+                expected_output_bytes=expected_output_bytes,
             )
-            if project is not None:
-                _upload_project(run, body["inputs"], chunks)
+            if body.get("project"):
+                _upload_project(run, body["inputs"], *chunks, announce=run_id is None)
             else:
-                payload = b"".join(chunks)
+                payload = chunks[0] if any(e["size"] for e in body["inputs"]) else []
                 uploaded = {}
                 if run_id is not None and payload:
                     try:
@@ -664,10 +939,12 @@ class Runs:
                     else:
                         uploaded = receipt.get("uploaded_parts", {})
                         if receipt["state"] != "uploading":
-                            payload = b""
+                            payload = []
                 _upload(self._client, _parts(run._path, payload), uploaded)
             run._checked(self._client._request("PUT", run._path, {202}, body=body))
         except BaseException as exc:
-            exc.add_note(f"Run ID {run.id}. Check this ID before submitting new work.")
+            exc.add_note(
+                f"Run ID {run.id}. Retry with identical inputs and this ID, or cancel it before submitting new work."
+            )
             raise
         return run

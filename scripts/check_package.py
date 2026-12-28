@@ -5,7 +5,7 @@ import tarfile
 import zipfile
 from pathlib import Path, PurePosixPath
 
-MODULES = {"__init__", "_http", "_project", "client", "runs", "serving", "ssh"}
+MODULES = {"__init__", "_http", "_project", "_inputs", "_objects", "client", "runs", "serving", "ssh"}
 PACKAGE = {f"dorbit/{name}.py" for name in MODULES}
 SCHEMA = "openapi/gpu-lease.openapi.yaml"
 SOURCE_FILES = {
@@ -15,10 +15,16 @@ SOURCE_FILES = {
     "CONTRIBUTING.md",
     "LICENSE",
     "MANAGED_RUNS.md",
+    "MANAGED_INPUTS.md",
+    "MANAGED_RECOVERY.md",
+    "MANAGED_DEBUG.md",
+    "MANAGED_OUTPUTS.md",
+    "tests/test_objects.py",
     "MANAGED_RUNS_REFERENCE.md",
     "README.md",
     "SECURITY.md",
     "examples/gpu.py",
+    "examples/large_inputs.py",
     "examples/serving-endpoint.md",
     "examples/ssh-image/Dockerfile",
     "examples/ssh-image/sshd_config",
@@ -36,6 +42,8 @@ SOURCE_FILES = {
     "tests/conftest.py",
     "tests/test_client.py",
     "tests/test_runs.py",
+    "tests/test_managed_recovery.py",
+    "tests/test_inputs.py",
     "tests/test_serving.py",
     "tests/test_ssh.py",
     "tests/test_training_batch.py",

@@ -12,7 +12,7 @@ Submit GPU jobs, lease a GPU directly or manage an inference endpoint with one P
 
 ## Install the SDK
 
-Use Python 3.11 or newer. In the repository directory run `bash` first, including on macOS with zsh. Wait for the Bash prompt, then use that session for the following shell commands. Start in a fresh virtual environment. Installing from this checkout gives you `dorbit==0.2.0a7`. If you are upgrading from 0.1.0, this release adds `Client.runs` alongside the existing Lease and Serving APIs.
+Use Python 3.11 or newer. In the repository directory run `bash` first, including on macOS with zsh. Wait for the Bash prompt, then use that session for the following shell commands. Start in a fresh virtual environment. Installing from this checkout gives you `dorbit==0.2.0a8`. If you are upgrading from 0.1.0, this release adds `Client.runs` alongside the existing Lease and Serving APIs.
 
 ```bash
 python3 -c 'import sys; sys.exit(0 if sys.version_info >= (3,11) else "Python 3.11+ required")' &&

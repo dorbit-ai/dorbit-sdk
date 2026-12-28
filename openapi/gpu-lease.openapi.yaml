@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Dorbit Compute API
-  version: 0.7.0
+  version: 0.8.0
   description: Submit managed GPU jobs or lease a GPU node against a Dorbit credit balance and access its isolated Linux runtime over SSH. All operations require a bearer key with the leases scope.
 servers:
   - url: /api/compute/v1
@@ -90,7 +90,7 @@ paths:
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/ManagedRun'
+              $ref: '#/components/schemas/ManagedPreviewRequest'
       responses:
         '200':
           description: Estimate supply and concurrent holds without reserving GPUs
@@ -116,6 +116,14 @@ paths:
           $ref: '#/components/responses/Error'
         default:
           $ref: '#/components/responses/Error'
+      parameters:
+      - name: X-Dorbit-Artifact-Protocol
+        in: header
+        required: false
+        schema:
+          type: string
+          enum:
+          - '1'
   /runs/{run_id}/prepare:
     post:
       operationId: prepareManagedProject
@@ -271,6 +279,13 @@ paths:
         schema:
           type: string
           format: uuid
+      - name: X-Dorbit-Artifact-Protocol
+        in: header
+        required: false
+        schema:
+          type: string
+          enum:
+          - '1'
       requestBody:
         required: true
         content:
@@ -413,7 +428,7 @@ paths:
   /runs/{run_id}/checkpoints/{index}:
     get:
       operationId: getManagedCheckpoint
-      summary: Read a saved checkpoint of up to 4 MiB
+      summary: Read a periodic checkpoint
       parameters:
       - name: run_id
         required: true
@@ -427,13 +442,28 @@ paths:
         schema:
           type: integer
           minimum: 0
+      - name: version
+        in: query
+        required: false
+        schema:
+          type: string
+          pattern: ^[0-9a-f]{64}$
+      - name: direct
+        in: query
+        required: false
+        schema:
+          type: boolean
+          default: false
+          description: Request a signed URL for this object, if supported.
       responses:
         '200':
-          description: Read a saved checkpoint of up to 4 MiB
+          description: Read a periodic checkpoint
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/ManagedBlob'
+                oneOf:
+                - $ref: '#/components/schemas/ManagedBlob'
+                - $ref: '#/components/schemas/ManagedDownload'
         '400':
           $ref: '#/components/responses/Error'
         '401':
@@ -452,10 +482,12 @@ paths:
           $ref: '#/components/responses/Error'
         default:
           $ref: '#/components/responses/Error'
+        '413':
+          description: Use a direct transfer for larger data.
   /runs/{run_id}/outputs/{index}:
     get:
       operationId: getManagedOutputs
-      summary: Read available files or one chunk of a selected file (512 KiB for output, 4 MiB for checkpoint_output)
+      summary: Read output files or a chunk of a file
       parameters:
       - name: run_id
         required: true
@@ -478,9 +510,16 @@ paths:
         schema:
           type: integer
           minimum: 0
+      - name: direct
+        in: query
+        required: false
+        schema:
+          type: boolean
+          default: false
+          description: Request a signed URL for this object, if supported.
       responses:
         '200':
-          description: Read available files or one chunk of a selected file (512 KiB for output, 4 MiB for checkpoint_output)
+          description: Read output files or a chunk of a file
           content:
             application/json:
               schema:
@@ -503,10 +542,12 @@ paths:
           $ref: '#/components/responses/Error'
         default:
           $ref: '#/components/responses/Error'
+        '413':
+          description: Use a direct transfer for larger data.
   /runs/{run_id}/logs/{index}:
     get:
       operationId: getManagedLogs
-      summary: Read a bounded log snapshot. Task -1 selects setup. Private runs disable logs.
+      summary: Read a bounded log page. Continue with next_offset and cursor.
       parameters:
       - name: run_id
         required: true
@@ -533,6 +574,24 @@ paths:
           type: integer
           minimum: -1
           default: 0
+      - name: offset
+        in: query
+        required: false
+        schema:
+          type: integer
+          minimum: 0
+      - name: cursor
+        in: query
+        required: false
+        schema:
+          type: string
+          pattern: ^[0-9a-f]{64}$
+      - name: attempt
+        in: query
+        required: false
+        schema:
+          type: integer
+          minimum: 0
       responses:
         '200':
           description: Read a bounded log snapshot. Task -1 selects setup. Private runs disable logs.
@@ -545,13 +604,13 @@ paths:
         '401':
           $ref: '#/components/responses/Error'
         '403':
-          $ref: '#/components/responses/Error'
+          description: Logs disabled
         '404':
           $ref: '#/components/responses/Error'
         '409':
-          $ref: '#/components/responses/Error'
+          description: Log reset
         '410':
-          $ref: '#/components/responses/Error'
+          description: Logs expired
         '429':
           $ref: '#/components/responses/Error'
         '503':
@@ -835,6 +894,104 @@ paths:
         '200': {$ref: '#/components/responses/Current'}
         '410': {$ref: '#/components/responses/Gone'}
         default: {$ref: '#/components/responses/Error'}
+  /runs/{run_id}/input-limits:
+    get:
+      operationId: getManagedInputLimits
+      summary: Get input limits for an existing or new Run
+      parameters:
+      - name: run_id
+        required: true
+        in: path
+        schema:
+          type: string
+          format: uuid
+      responses:
+        '200':
+          description: Get input limits for an existing or new Run
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - max_bytes
+                - max_files
+                - part_bytes
+                - artifact_protocol
+                properties:
+                  max_bytes:
+                    type: integer
+                  max_files:
+                    type: integer
+                  part_bytes:
+                    type: integer
+                  artifact_protocol:
+                    type: integer
+        default:
+          $ref: '#/components/responses/Error'
+  /runs/{run_id}/input-parts/{number}:
+    post:
+      operationId: signManagedInputPart
+      summary: Get a short-lived URL for one checksummed part
+      parameters:
+      - name: run_id
+        required: true
+        in: path
+        schema:
+          type: string
+          format: uuid
+      - name: number
+        required: true
+        in: path
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 4096
+      responses:
+        '200':
+          description: Get a short-lived URL for one checksummed part
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - url
+                properties:
+                  url:
+                    type: string
+                    format: uri
+        default:
+          $ref: '#/components/responses/Error'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ManagedSignPart'
+  /runs/{run_id}/seal-inputs:
+    post:
+      operationId: sealManagedInputs
+      summary: Complete and verify the uploaded project
+      parameters:
+      - name: run_id
+        required: true
+        in: path
+        schema:
+          type: string
+          format: uuid
+      responses:
+        '200':
+          description: Complete and verify the uploaded project
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - sealed
+                properties:
+                  sealed:
+                    type: boolean
+        default:
+          $ref: '#/components/responses/Error'
 components:
   securitySchemes:
     Bearer:
@@ -920,7 +1077,9 @@ components:
           default: false
           description: Try to keep verified large project files near the selected GPU. May fall back to transfer.
         staging_retention_seconds:
-          type: [integer, 'null']
+          type:
+          - integer
+          - 'null'
           minimum: 60
           maximum: 604800
           description: Requires staging. Defaults to 86400 seconds from each verified use of that copy.
@@ -928,8 +1087,7 @@ components:
           default: false
           title: Project
           type: boolean
-          description: Prepare a file manifest first for up to 320 MiB total. Without a project the input limit is 64
-            MiB.
+          description: Prepare a manifest before submitting. Use input-limits for the file count and byte allowances.
         name:
           anyOf:
           - maxLength: 128
@@ -949,8 +1107,7 @@ components:
           - type: 'null'
           default: null
           title: Image
-          description: Dorbit SSH compatible image. Use a Docker Hub or GHCR tag, or a pinned reference. Exclusive with
-            runtime_image.
+          description: Dorbit SSH compatible image. Use a Docker Hub or GHCR tag, or a pinned reference. Exclusive with runtime_image.
         commands:
           items:
             items:
@@ -1036,7 +1193,8 @@ components:
             maximum: 8
           - type: 'null'
           default: null
-          description: GPUs per command on a shared host. Defaults to one per command, or all GPUs for a single launcher. Must divide gpu_count and provide at least one command per group.
+          description: GPUs per command on a shared host. Defaults to one per command, or all GPUs for a single launcher.
+            Must divide gpu_count and provide at least one command per group.
           title: Gpus Per Command
         max_parallel:
           default: 3
@@ -1052,7 +1210,7 @@ components:
             type: string
           - type: 'null'
           default: null
-          description: Optional atomically replaced checkpoint file, up to 4 MiB.
+          description: Atomically replace this file during training. Up to 8 GiB with object storage or 4 MiB otherwise.
           title: Checkpoint
         runtime_image:
           anyOf:
@@ -1072,7 +1230,8 @@ components:
           - type: 'null'
           default: null
           title: Startup Premium Pct
-          description: Relative to the lowest eligible cost. After a stalled host is excluded the lowest available cost may rise. Hourly and total caps still apply.
+          description: Relative to the lowest eligible cost. After a stalled host is excluded the lowest available cost may
+            rise. Hourly and total caps still apply.
         require_full_probe:
           anyOf:
           - type: boolean
@@ -1084,7 +1243,7 @@ components:
         inputs:
           items:
             $ref: '#/components/schemas/ManagedInput'
-          maxItems: 128
+          maxItems: 4096
           title: Inputs
           type: array
         outputs:
@@ -1095,7 +1254,8 @@ components:
           maxItems: 64
           title: Outputs
           type: array
-          description: Relative files or directories ending in /. Up to 16 MiB per job.
+          description: Files and directories. Use tasks/{task}/ for early per-command files in a shared pool. Check preview
+            for limits.
         setup_command:
           items:
             maxLength: 8192
@@ -1132,6 +1292,34 @@ components:
           default: null
           description: Final checkpoint only, defaults to 24 hours from settlement start.
           title: Checkpoint Retention Seconds
+        artifact_protocol:
+          type: integer
+          const: 1
+        max_restarts:
+          type: integer
+          minimum: 0
+          maximum: 2
+          default: 0
+          description: Opt into replay-safe single-command Vast recovery from a saved checkpoint.
+        timeout_seconds:
+          type: integer
+          minimum: 1
+          maximum: 86400
+          description: Bound execution including setup and restart downtime.
+        redacted_logs:
+          type: boolean
+          default: false
+          description: Opt into redacted logs when providing credentials.
+        output_retention_seconds:
+          type: integer
+          minimum: 3600
+          maximum: 604800
+          description: Time after settlement starts. Defaults to 86400.
+        expected_output_bytes:
+          type: integer
+          minimum: 0
+          maximum: 68719476736
+          description: Estimate per job to reserve transfer time in the budget.
       required:
       - commands
       - expected_seconds
@@ -1157,9 +1345,20 @@ components:
         inputs:
           items:
             $ref: '#/components/schemas/ManagedInput'
-          maxItems: 128
+          maxItems: 4096
           title: Inputs
           type: array
+        part_sha256:
+          anyOf:
+          - items:
+              pattern: ^[A-Za-z0-9+/]{43}=$
+              type: string
+            maxItems: 4096
+            minItems: 1
+            type: array
+          - type: 'null'
+          default: null
+          title: Part Sha256
       required:
       - inputs
       title: Project
@@ -1173,7 +1372,7 @@ components:
           title: Path
           type: string
         size:
-          maximum: 335544320
+          maximum: 68719476736
           minimum: 0
           title: Size
           type: integer
@@ -1206,15 +1405,26 @@ components:
       title: Login
       type: object
     ManagedMissing:
-      type: object
-      required:
-      - missing
-      properties:
-        missing:
-          type: array
-          items:
-            type: string
-            pattern: ^[0-9a-f]{64}$
+      oneOf:
+      - type: object
+        required:
+        - missing
+        properties:
+          missing:
+            type: array
+            items:
+              type: string
+              pattern: ^[0-9a-f]{64}$
+      - type: object
+        required:
+        - missing_parts
+        properties:
+          missing_parts:
+            type: array
+            items:
+              type: integer
+              minimum: 1
+              maximum: 4096
     ManagedDigest:
       type: object
       required:
@@ -1235,6 +1445,10 @@ components:
         sha256:
           type: string
           pattern: ^[0-9a-f]{64}$
+        storage:
+          type: string
+          enum:
+          - s3
     ManagedBlob:
       type: object
       required:
@@ -1275,6 +1489,7 @@ components:
           sha256:
             type: string
             pattern: ^[0-9a-f]{64}$
+      - $ref: '#/components/schemas/ManagedDownload'
     ManagedRetired:
       type: object
       required:
@@ -1306,6 +1521,21 @@ components:
           type: boolean
         final_snapshot:
           type: boolean
+        offset:
+          type: integer
+          minimum: 0
+        next_offset:
+          type: integer
+          minimum: 0
+        end_offset:
+          type: integer
+          minimum: 0
+        attempt:
+          type: integer
+          minimum: 0
+        cursor:
+          type: string
+          pattern: ^[0-9a-f]{64}$
     ManagedChoice:
       type: object
       properties:
@@ -1377,15 +1607,49 @@ components:
           description: Shared-host commands in submission order. Slot is a logical GPU group on this lease.
           items:
             type: object
-            required: [index, state]
+            required:
+            - index
+            - state
             properties:
-              index: {type: integer, minimum: 0, maximum: 19}
-              slot: {type: integer, minimum: 0, maximum: 7}
-              observed_only: {type: boolean, description: A progress sample without a final command receipt.}
-              state: {type: string, enum: [queued, running, completed, failed, not_started, unknown]}
-              exit_code: {type: integer}
-              reason: {type: string}
-              command_duration_seconds: {type: number}
+              index:
+                type: integer
+                minimum: 0
+                maximum: 19
+              slot:
+                type: integer
+                minimum: 0
+                maximum: 7
+              observed_only:
+                type: boolean
+                description: A progress sample without a final command receipt.
+              state:
+                type: string
+                enum:
+                - queued
+                - running
+                - completed
+                - failed
+                - not_started
+                - unknown
+              exit_code:
+                type: integer
+              reason:
+                type: string
+              command_duration_seconds:
+                type: number
+              cuda_visible_devices:
+                type: array
+                minItems: 1
+                maxItems: 8
+                items:
+                  type: string
+              outputs_state:
+                type: string
+                enum:
+                - pending
+                - available
+                - incomplete
+                - expired
         command_duration_seconds:
           type: number
           description: Longest task duration in this job, in seconds, excluding setup and input transfer.
@@ -1418,19 +1682,35 @@ components:
           type: integer
         cache_outcome:
           type: string
-          enum: ["off", unavailable, seeded, seed_failed, hit, restore_failed]
-        verified_cache_bytes: {type: integer}
-        restore_seconds: {type: number}
-        upload_seconds: {type: number}
-        seed_seconds: {type: number}
+          enum:
+          - 'off'
+          - unavailable
+          - seeded
+          - seed_failed
+          - hit
+          - restore_failed
+        verified_cache_bytes:
+          type: integer
+        restore_seconds:
+          type: number
+        upload_seconds:
+          type: number
+        seed_seconds:
+          type: number
         staging:
           type: object
           properties:
-            staging_id: {type: string, format: uuid}
-            provider: {type: string}
-            expires_at: {type: number}
-            estimated_added_retention_usd: {type: string}
-            charged_usd: {type: string}
+            staging_id:
+              type: string
+              format: uuid
+            provider:
+              type: string
+            expires_at:
+              type: number
+            estimated_added_retention_usd:
+              type: string
+            charged_usd:
+              type: string
         transferred_bytes:
           type: integer
         reused_bytes:
@@ -1483,6 +1763,9 @@ components:
           type:
           - number
           - 'null'
+        command_limit_seconds:
+          type: integer
+          minimum: 0
     ManagedReceipt:
       type: object
       required:
@@ -1549,9 +1832,16 @@ components:
           items:
             type: object
             properties:
-              charged_usd: {type: string}
-              hourly_usd: {type: [string, 'null']}
-              billed_seconds: {type: [integer, 'null']}
+              charged_usd:
+                type: string
+              hourly_usd:
+                type:
+                - string
+                - 'null'
+              billed_seconds:
+                type:
+                - integer
+                - 'null'
         charged_usd:
           type:
           - string
@@ -1604,6 +1894,29 @@ components:
           type:
           - number
           - 'null'
+        input_expires_at:
+          type: number
+        ancillary_expires_at:
+          type: number
+        output_retention_seconds:
+          type: integer
+          minimum: 0
+        timeout_seconds:
+          type:
+          - integer
+          - 'null'
+        max_restarts:
+          type: integer
+          minimum: 0
+        restart_count:
+          type: integer
+          minimum: 0
+        restart_blocked:
+          type: string
+        redacted_logs:
+          type: boolean
+        encrypted_staging:
+          type: boolean
     ManagedList:
       type: object
       required:
@@ -1632,21 +1945,29 @@ components:
         staging:
           type: object
           properties:
-            eligible_bytes: {type: integer}
-            available_copies: {type: integer}
-            retention_seconds: {type: integer}
-            storage_gb_per_copy: {type: integer}
+            eligible_bytes:
+              type: integer
+            available_copies:
+              type: integer
+            retention_seconds:
+              type: integer
+            storage_gb_per_copy:
+              type: integer
             estimated_retention_usd_per_copy_at_max_rate:
               type: string
-              description: Illustrative price for one retention period at the maximum storage rate. Excludes any attachment beyond expiry.
+              description: Illustrative price for one retention period at the maximum storage rate. Excludes any attachment
+                beyond expiry.
             ineligible_reason:
               type: string
-              description: Present when the job cannot use provider staging. Check account access, project, minimum file sizes, debug mode and credentials.
+              description: Present when the job cannot use provider staging. Check account access, project, minimum file sizes,
+                debug mode and credentials.
             storage_billing:
               type: string
-              enum: [no_charge]
+              enum:
+              - no_charge
               description: During the trial, storage estimates do not consume credits or count against max_total_usd.
-            charged_usd: {type: string}
+            charged_usd:
+              type: string
         startup_price_basis:
           type: string
           description: Lowest eligible cost after host exclusions.
@@ -1669,7 +1990,10 @@ components:
           type: integer
         command_count:
           type: integer
-        gpus_per_command: {type: integer, minimum: 1, maximum: 8}
+        gpus_per_command:
+          type: integer
+          minimum: 1
+          maximum: 8
         command_parallelism:
           type: integer
           description: Maximum commands expected to run concurrently, accounting for the requested GPU groups and budget.
@@ -1720,8 +2044,11 @@ components:
           - string
           - 'null'
         lowest_observed_hourly_usd:
-          type: [string, 'null']
-          description: Lowest hourly price seen when offers would match with a higher hourly cap. A partial inventory is possible. No change to budget or placement.
+          type:
+          - string
+          - 'null'
+          description: Lowest hourly price seen when offers would match with a higher hourly cap. A partial inventory is possible.
+            No change to budget or placement.
         wait_reason:
           description: An hourly_cap result means only higher-priced offers were observed under the other placement constraints.
           type:
@@ -1749,6 +2076,52 @@ components:
           type:
           - integer
           - 'null'
+        max_input_files:
+          type: integer
+          minimum: 0
+        input_transfer_seconds:
+          type: integer
+          minimum: 0
+        input_transfer_usd_at_hourly_cap:
+          type: string
+        logs_enabled:
+          type: boolean
+        debug_allowed:
+          type: boolean
+        funded_runtime_seconds:
+          type: integer
+          minimum: 0
+        lease_extension_seconds:
+          type: integer
+          minimum: 0
+        timeout_seconds:
+          type:
+          - integer
+          - 'null'
+        max_restarts:
+          type: integer
+          minimum: 0
+        output_timeout_seconds:
+          type: integer
+          minimum: 0
+        output_backend:
+          type: string
+          enum:
+          - s3
+          - inline
+        estimated_transfer_capacity_bytes:
+          type: integer
+          minimum: 0
+        output_size_advisory:
+          type:
+          - string
+          - 'null'
+        output_retention_seconds:
+          type: integer
+          minimum: 0
+        reserved_output_bytes:
+          type: integer
+          minimum: 0
     PlacementChoice:
       type: object
       properties:
@@ -1921,3 +2294,319 @@ components:
             code: {type: string}
             message: {type: string}
             param: {type: [string, 'null']}
+    ManagedSignPart:
+      additionalProperties: false
+      properties:
+        sha256:
+          pattern: ^[A-Za-z0-9+/]{43}=$
+          title: Sha256
+          type: string
+      required:
+      - sha256
+      title: SignPart
+      type: object
+    ManagedPreviewRequest:
+      additionalProperties: false
+      properties:
+        debug_seconds:
+          default: 0
+          description: Opt in to live SSH and a billable inspection period on failure.
+          maximum: 600
+          minimum: 0
+          title: Debug Seconds
+          type: integer
+        env:
+          additionalProperties:
+            type: string
+          maxProperties: 32
+          title: Env
+          type: object
+          description: Non-secret variables for setup and commands. Use secrets for credentials.
+        staging:
+          type: boolean
+          default: false
+          description: Try to keep verified large project files near the selected GPU. May fall back to transfer.
+        staging_retention_seconds:
+          type:
+          - integer
+          - 'null'
+          minimum: 60
+          maximum: 604800
+          description: Requires staging. Defaults to 86400 seconds from each verified use of that copy.
+        project:
+          default: false
+          title: Project
+          type: boolean
+          description: Prepare a manifest before submitting. Use input-limits for the file count and byte allowances.
+        name:
+          anyOf:
+          - maxLength: 128
+            minLength: 1
+            pattern: ^[^\x00-\x1f]+$
+            type: string
+          - type: 'null'
+          default: null
+          title: Name
+          description: Display label. Identity and replay use the account and UUID.
+        image:
+          anyOf:
+          - maxLength: 512
+            minLength: 1
+            pattern: ^[a-zA-Z0-9._/@:-]+$
+            type: string
+          - type: 'null'
+          default: null
+          title: Image
+          description: Dorbit SSH compatible image. Use a Docker Hub or GHCR tag, or a pinned reference. Exclusive with runtime_image.
+        commands:
+          items:
+            items:
+              maxLength: 8192
+              pattern: ^[^\x00]*$
+              type: string
+            maxItems: 128
+            minItems: 1
+            type: array
+          maxItems: 20
+          minItems: 1
+          title: Commands
+          type: array
+        expected_seconds:
+          description: Estimated work per command. Shared leases include all estimated waves.
+          maximum: 86400
+          minimum: 1
+          title: Expected Seconds
+          type: integer
+        max_total_usd:
+          pattern: ^(0|[1-9][0-9]{0,5})(\.[0-9]{1,2})?$
+          title: Max Total Usd
+          type: string
+        max_hourly_usd:
+          pattern: ^(0|[1-9][0-9]{0,5})(\.[0-9]{1,2})?$
+          title: Max Hourly Usd
+          type: string
+        models:
+          items:
+            maxLength: 256
+            minLength: 1
+            type: string
+          maxItems: 32
+          title: Models
+          type: array
+        clouds:
+          items:
+            enum:
+            - vast
+            - runpod
+            - lambda
+            type: string
+          maxItems: 3
+          title: Clouds
+          type: array
+        countries:
+          items:
+            pattern: ^[A-Z]{2}$
+            type: string
+          maxItems: 64
+          title: Countries
+          type: array
+        regions:
+          items:
+            maxLength: 256
+            minLength: 1
+            type: string
+          maxItems: 64
+          title: Regions
+          type: array
+        min_vram_gib:
+          default: 1
+          maximum: 4096
+          minimum: 1
+          title: Min Vram Gib
+          type: integer
+        min_disk_gib:
+          default: 0
+          maximum: 65536
+          minimum: 0
+          title: Min Disk Gib
+          type: integer
+        gpu_count:
+          default: 1
+          maximum: 8
+          minimum: 1
+          title: Gpu Count
+          type: integer
+        gpus_per_command:
+          anyOf:
+          - type: integer
+            minimum: 1
+            maximum: 8
+          - type: 'null'
+          default: null
+          description: GPUs per command on a shared host. Defaults to one per command, or all GPUs for a single launcher.
+            Must divide gpu_count and provide at least one command per group.
+          title: Gpus Per Command
+        max_parallel:
+          default: 3
+          description: Limit independent simultaneous jobs. Does not change shared-host slots or startup candidates.
+          maximum: 4
+          minimum: 1
+          title: Max Parallel
+          type: integer
+        checkpoint:
+          anyOf:
+          - maxLength: 256
+            minLength: 1
+            type: string
+          - type: 'null'
+          default: null
+          description: Atomically replace this file during training. Up to 8 GiB with object storage or 4 MiB otherwise.
+          title: Checkpoint
+        runtime_image:
+          anyOf:
+          - maxLength: 512
+            pattern: ^.+@sha256:[0-9a-f]{64}$
+            type: string
+          - type: 'null'
+          default: null
+          title: Runtime Image
+        startup_premium_pct:
+          anyOf:
+          - maximum: 1000
+            minimum: 0
+            type: integer
+          - const: fastest
+            type: string
+          - type: 'null'
+          default: null
+          title: Startup Premium Pct
+          description: Relative to the lowest eligible cost. After a stalled host is excluded the lowest available cost may
+            rise. Hourly and total caps still apply.
+        require_full_probe:
+          anyOf:
+          - type: boolean
+          - const: consecutive
+            type: string
+          - type: 'null'
+          default: null
+          title: Require Full Probe
+        inputs:
+          items:
+            $ref: '#/components/schemas/ManagedInput'
+          maxItems: 4096
+          title: Inputs
+          type: array
+        outputs:
+          items:
+            maxLength: 256
+            minLength: 1
+            type: string
+          maxItems: 64
+          title: Outputs
+          type: array
+          description: Files and directories. Use tasks/{task}/ for early per-command files in a shared pool. Check preview
+            for limits.
+        setup_command:
+          items:
+            maxLength: 8192
+            pattern: ^[^\x00]*$
+            type: string
+          maxItems: 128
+          title: Setup Command
+          type: array
+          description: Runs before command execution. Shared only in a compatible retained environment within this run.
+        max_launch_width:
+          anyOf:
+          - maximum: 3
+            minimum: 1
+            type: integer
+          - type: 'null'
+          default: null
+          description: Limit simultaneous Vast startup candidates per lease, subject to the server limit.
+          title: Max Launch Width
+        checkpoint_output:
+          anyOf:
+          - maxLength: 256
+            minLength: 1
+            type: string
+          - type: 'null'
+          default: null
+          description: One separate final checkpoint, up to 512 MiB per job. Download by file and aligned offset.
+          title: Checkpoint Output
+        checkpoint_retention_seconds:
+          anyOf:
+          - maximum: 604800
+            minimum: 86400
+            type: integer
+          - type: 'null'
+          default: null
+          description: Final checkpoint only, defaults to 24 hours from settlement start.
+          title: Checkpoint Retention Seconds
+        artifact_protocol:
+          type: integer
+          const: 1
+        max_restarts:
+          type: integer
+          minimum: 0
+          maximum: 2
+          default: 0
+          description: Opt into replay-safe single-command Vast recovery from a saved checkpoint.
+        timeout_seconds:
+          type: integer
+          minimum: 1
+          maximum: 86400
+          description: Bound execution including setup and restart downtime.
+        redacted_logs:
+          type: boolean
+          default: false
+          description: Opt into redacted logs when providing credentials.
+        output_retention_seconds:
+          type: integer
+          minimum: 3600
+          maximum: 604800
+          description: Time after settlement starts. Defaults to 86400.
+        expected_output_bytes:
+          type: integer
+          minimum: 0
+          maximum: 68719476736
+          description: Estimate per job to reserve transfer time in the budget.
+        has_secrets:
+          type: boolean
+        has_registry_auth:
+          type: boolean
+      required:
+      - commands
+      - expected_seconds
+      - max_total_usd
+      - max_hourly_usd
+      title: RunSpec
+      type: object
+    ManagedDownload:
+      type: object
+      required:
+      - url
+      - expires_in
+      - size
+      - sha256
+      - version
+      properties:
+        size:
+          type: integer
+          minimum: 0
+        sha256:
+          type: string
+          pattern: ^[0-9a-f]{64}$
+        storage:
+          type: string
+          enum:
+          - s3
+        version:
+          type: string
+          pattern: ^[0-9a-f]{64}$
+        url:
+          type: string
+          format: uri
+        expires_in:
+          type: integer
+          minimum: 0
+          maximum: 300

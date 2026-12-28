@@ -56,7 +56,9 @@ class ApiClient:
                 response = getattr(self, "_send", httpx.request)(
                     method,
                     self.url + path,
-                    headers={"Authorization": "Bearer " + self._key},
+                    headers={"Authorization": "Bearer " + self._key,
+                             **({"X-Dorbit-Artifact-Protocol": "1"} if method in ("POST", "PUT")
+                                and path.startswith("/runs/") and path.count("/") == 2 else {})},
                     json=body,
                     timeout=self.timeout,
                     follow_redirects=False,

@@ -374,12 +374,12 @@ def test_reject_unsafe_merge_before_any_request(tmp_path, kwargs):
 def test_project_limit_checked_locally(tmp_path):
     runs = Client("https://example.invalid", "fixture").runs
     with (tmp_path / "big").open("wb") as stream:
-        stream.truncate(320 * 1024 * 1024 + 1)
+        stream.truncate((64 << 30) + 1)
     with pytest.raises(ValueError, match="allowance"):
         runs.preview("run", project=tmp_path)
     (tmp_path / "big").unlink()
-    with pytest.raises(ValueError, match="128"):
-        runs.preview("run", project=tmp_path, inputs={str(i): b"" for i in range(129)})
+    with pytest.raises(ValueError, match="4096"):
+        runs.preview("run", project=tmp_path, inputs={str(i): b"" for i in range(4097)})
 
 
 @pytest.mark.parametrize("state", ["settling", "failed", "cancelled", "completed"])
@@ -435,6 +435,7 @@ def test_directory_download_does_not_publish_untrusted_paths(
 ):
     from dorbit import Run
 
+    monkeypatch.setattr(Run, "_item", lambda self, index: ({}, "completed"))
     monkeypatch.setattr(
         Run, "outputs", lambda self, index: {"good": b"ok", malicious: b"bad"}
     )
@@ -551,7 +552,7 @@ def test_debug_requirements_and_public_env_apply_to_preview_and_submit(monkeypat
             "debug_seconds": 30,
             "registry_auth": {"username": "dummy", "password": "dummy"},
         },
-        {"debug_seconds": 60, "gpu_count": 2},
+        {"debug_seconds": 60, "gpu_count": 2, "secrets": {"HF_TOKEN": "fixture"}},
         {"debug_seconds": 60, "commands": ["cmd1", "cmd2"]},
         {"env": {"CUDA_VISIBLE_DEVICES": "2"}},
         {"env": {"DORBIT_PROJECT": "a"}},
@@ -1216,3 +1217,69 @@ def test_shared_pool_keeps_submission_order_and_can_read_task_19(monkeypatch):
         with pytest.raises(ValueError):
             runs.preview(commands=commands, gpu_count=4, gpus_per_command=group)
     assert len(calls) == 2
+
+
+def test_credential_hints_only_preview_and_shared_debug(monkeypatch):
+    captured = []
+
+    def wire(self, method, path, statuses, *, body=None):
+        captured.append(body)
+        return {}
+
+    monkeypatch.setattr(Client, "_request", wire)
+    runs = Client("https://example.invalid", "fixture").runs
+    runs.preview("train", image="team/private:test", secrets={"HF_TOKEN": "very-sensitive"},
+                 registry_auth={"username": "login-user", "password": "login-token"},
+                 redacted_logs=True, staging=True)
+    body = captured[0]
+    assert body["has_secrets"] and body["has_registry_auth"] and body["redacted_logs"]
+    assert all(token not in str(body) for token in ("very-sensitive", "login-user", "login-token", "HF_TOKEN"))
+    with pytest.raises(ValueError, match="4 to 4096"):
+        runs.submit("train", secrets={"HF_TOKEN": "bad"}, redacted_logs=True)
+    runs.preview(commands=["train", "evaluate"], gpu_count=2, debug_seconds=90)
+    assert captured[1]["debug_seconds"] == 90
+
+
+def test_new_log_pages_disconnect_utf8_and_recovery(monkeypatch):
+    from urllib.parse import parse_qs, urlsplit
+    from dorbit import DorbitError
+
+    uid = uuid4()
+    first = "progress ✓".encode()
+    old, new = "a" * 64, "b" * 64
+
+    def page(data, offset, end, *, complete=False, attempt=0):
+        return dict(data=base64.b64encode(data).decode(), size=len(data), attempt=attempt,
+                    cursor=old if attempt == 0 else new, offset=offset, next_offset=offset + len(data),
+                    end_offset=end, complete=complete, truncated=False, final_snapshot=complete)
+
+    replies = [
+        page(first[:-1], 0, len(first)), DorbitError(503, "later", "later"),
+        page(first[-1:], len(first)-1, len(first)),
+        DorbitError(409, "log_reset", "Restart"),
+        page(b"final", 0, 5, attempt=1, complete=True),
+    ]
+    queries = []
+
+    def wire(self, method, path, statuses):
+        queries.append(parse_qs(urlsplit(path).query))
+        result = replies.pop(0)
+        if isinstance(result, Exception):
+            raise result
+        return result
+
+    monkeypatch.setattr(Client, "_request", wire)
+    run = Client("https://example.invalid", "fixture").runs.get(uid)
+    with pytest.warns(RuntimeWarning, match="new attempt"):
+        assert "".join(run.follow_logs(interval=0.001)) == "progress ✓final"
+    assert queries[1] == queries[2] and queries[2]["cursor"] == [old]
+    assert queries[3]["offset"] == [str(len(first))]
+    assert "cursor" not in queries[4]
+    replies.append(page(b"last", 999, 1003, complete=True))
+    with pytest.warns(RuntimeWarning, match="truncated"):
+        assert list(run.follow_logs(offset=10, cursor=old)) == ["last"]
+    replies.append(page(b"wrong", 0, 5, attempt=1, complete=True))
+    with pytest.raises(ValueError, match="cursor response"):
+        run.log_page(cursor=old)
+    replies.extend([page(b"failure: ", 0, 12, complete=True), page(b"oom", 9, 12, complete=True)])
+    assert run.logs(attempt=0) == "failure: oom"

@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.0a8
+
+- Save final models and results together with `outputs`. On S3-enabled servers, stream verified downloads, choose retention, retrieve completed GPU pool tasks early and save larger periodic snapshots. Review the [transfer budget and migration guide](MANAGED_OUTPUTS.md) before submitting. Legacy `checkpoint_output` remains available.
+- Managed Runs can now continue beyond the work estimate. Newly accepted Runs, including requests from older clients, may hold more credit and incur longer charges within the compute cap. Set `timeout_seconds` and check the preview before submission. See [time limits and checkpoint recovery](MANAGED_RECOVERY.md) for `max_restarts`, the optional Vast host-loss recovery policy.
+
 ## 0.2.0a7
 
 - Queue up to 20 commands on one multi-GPU host. Use `gpus_per_command` to group GPUs and check command concurrency and duration in preview. Requires server support.

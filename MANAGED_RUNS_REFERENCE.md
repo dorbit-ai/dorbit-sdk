@@ -1,6 +1,6 @@
 # Managed Runs API reference
 
-Dorbit Compute SDK 0.2.0a7 · Python 3.11+ · HTTP API 0.7.0 · dev
+Dorbit Compute SDK 0.2.0a8 · Python 3.11+ · HTTP API 0.7.0 · dev
 
 > **Server compatibility.** Shared queues, GPU groups, 20 commands and four independent leases require a server with queue support. Install this SDK checkout to read logs for task indices 8–19. Check for `command_parallelism` in a standard preview response before using the new options.
 
@@ -82,14 +82,15 @@ Local only. Returns sorted `included` and `excluded` paths after ignore and safe
 runs.preview(
     command=None, *, commands=None, inputs=None, project=None, image=None,
     setup=None, requirements=None, env=None, debug_seconds=None,
-    checkpoint_output=None, checkpoint_retention_seconds=None, name=None,
+    checkpoint_output=None, checkpoint_retention_seconds=None,
+    output_retention_seconds=None, expected_output_bytes=None, name=None,
     **options
 )
 ```
 
 **Returns** `dict`
 
-Free. Sends commands, `env` and input names, sizes and SHA-256 hashes. Omits file contents, `secrets` and `registry_auth`. If the budget cannot cover a lease, the call can raise `DorbitError` (400, `no_affordable_plan`). A successful response can still contain an `admission_blocker`. See [arguments](#parameters) and [quote fields](#quote).
+Free. Sends commands, `env` and input names, sizes and SHA-256 hashes. Omits file contents, `secrets` and `registry_auth`. For credentials, only presence flags (`has_secrets` and `has_registry_auth`) are sent to preview. These are preview-only fields. Private tags resolve at submission. If the budget cannot cover a lease, the call can raise `DorbitError` (400, `no_affordable_plan`). A successful response can still contain an `admission_blocker`. See [arguments](#parameters) and [quote fields](#quote).
 
 <a id="fn-runs-submit"></a>
 
@@ -99,7 +100,8 @@ Free. Sends commands, `env` and input names, sizes and SHA-256 hashes. Omits fil
 runs.submit(
     command=None, *, commands=None, inputs=None, run_id=None, project=None,
     image=None, setup=None, requirements=None, env=None, debug_seconds=None,
-    checkpoint_output=None, checkpoint_retention_seconds=None, name=None,
+    checkpoint_output=None, checkpoint_retention_seconds=None,
+    output_retention_seconds=None, expected_output_bytes=None, name=None,
     **options
 )
 ```
@@ -150,11 +152,11 @@ A successful deletion response stops reuse immediately. An active job keeps its 
 
 **Runtime.** For a writable staging mount, use the `r2` training bases or a derivative that preserves the Dorbit entrypoint. Earlier images may fall back to normal transfer. See the [training image instructions](examples/training-image/README.md) and [runnable staging example](https://github.com/dorbit-ai/dorbit-run-examples/blob/main/STAGING.md).
 
-**Eligibility and placement.** Ask your Dorbit contact to enable provider staging. Each volume belongs to one account and one dataset. On enabled accounts, set `staging=True` for each Run with `project`. Files of at least 1 MiB must together reach 32 MiB. Their relative paths, sizes and SHA-256 values must match within your account. A staging ID covers the matching set of large files across projects. Deleting the ID removes those copies for all projects in the account that share the set. Changes to smaller code files can reuse the same dataset. Debug sessions, secrets and registry credentials disable this optimization. Jobs on eligible Vast machines or RunPod Secure Cloud data centers can prefer an existing copy within price, hardware and location constraints. Another eligible location may retain a new copy after an ordinary transfer. Storage limits, eviction, busy volumes or unavailable capacity may prevent a hit. Use only non-sensitive inputs. Jobs on a mounted volume can read and modify it.
+**Eligibility and placement.** Ask your Dorbit contact to enable provider staging. Each volume belongs to one account and one dataset. On enabled accounts, set `staging=True` for each Run with `project`. Files of at least 1 MiB must together reach 32 MiB. Their relative paths, sizes and SHA-256 values must match within your account. A staging ID covers the matching set of large files across projects. Deleting the ID removes those copies for all projects in the account that share the set. Changes to smaller code files can reuse the same dataset. Debug sessions skip this optimization. Credentialed Runs are eligible under the same account and dataset checks. Jobs on eligible Vast machines or RunPod Secure Cloud data centers can prefer an existing copy within price, hardware and location constraints. Another eligible location may retain a new copy after an ordinary transfer. Storage limits, eviction, busy volumes or unavailable capacity may prevent a hit. The cache stores AES-GCM encrypted chunks of verified project inputs. Only the selected host receives decryption keys. The service checks expiry, revocation, owner, borrower and volume identity before key release. A compromised host can modify the volume or copy plaintext during use. See the [trust boundary](MANAGED_DEBUG.md#understand-the-trust-boundary).
 
 **Lifetime and cost.** The selected copy's clock restarts on a verified write or hit. The new duration can shorten or extend it, even when the job is still running. A preview or a miss leaves other copies unchanged. `expires_at` and `last_used_at` are Unix seconds. Inventory includes `bytes`, `hits`, `in_use`, `storage_gb`, `monthly_usd`, `estimated_elapsed_usd` and `estimated_remaining_usd`. Values can be null during creation and cleanup. `unconfirmed` means the provider has yet to confirm an allocation. The preview's `staging` object estimates one retention period at the maximum allowed rate. A copy can stay attached beyond expiry until the Run finishes. The estimate covers the requested interval only. During this trial, `storage_billing="no_charge"` means storage is free and does not count toward `max_total_usd`. `charged_usd` in the staging object is zero and compute billing is separate.
 
-**If no data is eligible.** The preview can include `staging.ineligible_reason`. Use a project (`project_required`) with enough large files (`below_size_threshold`), request access (`account_not_enabled`), or expect an ordinary transfer during debugging (`debug_session`). A preview omits credentials. Supplying secrets or registry credentials on submission disables staging. `unchecked` can include `image_runtime_compatibility` because resolving an image does not run its entrypoint or verify SSH access.
+**If no data is eligible.** The preview can include `staging.ineligible_reason`. Use a project (`project_required`) with enough large files (`below_size_threshold`), request access (`account_not_enabled`), or expect an ordinary transfer during debugging (`debug_session`). Preview omits credentials and cannot verify GPU Python dependencies. Staging requires `cryptography` in the isolated GPU `python3` interpreter before setup. Missing encryption support or an invalid copy causes an ordinary upload. `unchecked` can include `image_runtime_compatibility` because resolving an image does not run its entrypoint or verify SSH access.
 
 **Verify a hit.** `preview()["staging"]["available_copies"]` counts idle copies matching the dataset and selected providers. It excludes RunPod when explicit country or region restrictions prevent mounting. The preferred location may have no eligible GPU. Only `items[i]["cache_outcome"] == "hit"` confirms reuse. Other outcomes include `off`, `unavailable`, `seeded`, `seed_failed` and `restore_failed`. Compare `verified_cache_bytes`, `transferred_bytes` and `stage_seconds`. The optional `items[i]["staging"]` holds `staging_id`, `provider`, `expires_at`, `estimated_added_retention_usd` and `charged_usd`. The estimate counts only newly added time for that copy, using a 30-day month. Actual storage may last longer during active use or cleanup.
 
@@ -185,7 +187,7 @@ print(plan["command_parallelism"], plan["estimated_waves"])  # 2 3
 
 One setup prepares the shared directory. Save each command's results under a distinct path such as `results/<seed>/`. Dorbit gives each command its original zero-based `DORBIT_TASK_INDEX`. The first two commands start on separate GPUs. Whichever GPU becomes free first takes command 2. Each command sees only its assigned GPU group through `CUDA_VISIBLE_DEVICES`. With four GPUs and `gpus_per_command=2`, each of the two workers can launch a two-GPU program.
 
-After reviewing the quote, `run = client.runs.submit(**job)` starts paid work. Use `run.logs(0, task=4)` for the fifth command and `run.outputs(0)` for the shared output directory. The 16 MiB output limit applies to the whole shared job. Setup runs once per host attempt. A nonzero exit fails the Run but other commands can still finish. Check `run.status()["items"][0]["tasks"]` and available partial outputs. A cancelled, expired or lost lease may leave commands unstarted or their outcome unknown. Check the receipt before resubmitting. The service does not replay an uncertain dispatch.
+After reviewing the quote, `run = client.runs.submit(**job)` starts paid work. Use `run.logs(0, task=4)` for the fifth command and `run.download_outputs("saved", index=0)` for the shared results. The pool shares one job’s output limits. This example collects `results/` after all commands finish. To [save each command’s files as it finishes](MANAGED_OUTPUTS.md#save-results-during-a-gpu-pool-run), select `outputs=["tasks/{task}/"]` and write to `DORBIT_OUTPUT_DIR`. Setup runs once per host attempt. A nonzero exit fails the Run but other commands can still finish. Check `run.status()["items"][0]["tasks"]` and available partial outputs. A cancelled, expired or lost lease may leave commands unstarted or their outcome unknown. Check the receipt before resubmitting. The service does not replay an uncertain dispatch.
 
 <a id="job"></a>
 
@@ -195,11 +197,15 @@ After reviewing the quote, `run = client.runs.submit(**job)` starts paid work. U
 | --- | --- | --- | --- |
 | `command` | `str / list[str] / tuple` | — | One command. Pass literal arguments as a sequence. Only pass trusted strings, which run under `sh -ec`. Choose exactly one of `command` and `commands`. |
 | `commands` | `list / tuple` | — | 1–20 commands, each in the form above. Each argv has 1–128 strings of up to 8,192 characters each, without NUL. The executable must be nonempty. |
-| `expected_seconds` | `int` | **Required** | 1–86,400 seconds per command. On one shared host, Dorbit multiplies this estimate by `estimated_waves` to reserve work time. Check the quoted lease duration for the time available, including setup. |
+| `expected_seconds` | `int` | **Required** | 1–86,400 seconds per command. On a shared host, Dorbit multiplies the estimate by `estimated_waves`. Work can continue beyond the estimate. |
+| `timeout_seconds` | `int` | `None` | 1–86,400 seconds from setup through execution per independent job or entire shared pool. Restart downtime counts against the original deadline. Initial provisioning, input staging, output transfer and cleanup are separate. |
+| `max_restarts` | `int` | `0` | Set 1 or 2 for [automatic recovery](MANAGED_RECOVERY.md). Requires one replay-safe command, a periodic `checkpoint`, `clouds=["vast"]` and no SSH debugging. A single command may use multiple GPUs. |
 | `max_hourly_usd` | `str` | **Required** | Maximum hourly rate for one lease, e.g. `"1.50"`. For a multi-GPU host budget for all GPUs together. |
-| `max_total_usd` | `str` | **Required** | Spending limit for the entire Run, including all jobs. Both USD limits take positive decimal strings with at most six integer digits and two decimal places. Allow for the lease reservation. |
+| `max_total_usd` | `str` | **Required** | Aggregate compute spending limit across all jobs and replacement attempts. Both USD limits take positive decimal strings with at most six integer digits and two decimal places. Allow for the lease reservation. |
 | `run_id` | `UUID / str` | `uuid4()` | `submit` only. Save a UUID before sending. Use the same ID and identical inputs and options to retry an interrupted submission. A new ID can start another paid Run. |
 | `name` | `str` | `None` | Display label, 1–128 characters. No control characters or blank names. It does not identify retries. |
+
+**Automatic extension can increase your initial hold.** Dorbit reserves additional lease time up front within the compute budget, including for new requests from older clients. Without an explicit timeout the extension can add up to 86,400 seconds per fresh lease. A stalled job can spend the full budget. Check the preview, and set `timeout_seconds` if you need an earlier cutoff. Actual lease expiry, staging delays and the output transfer window can shorten the available time. Early release refunds unused credit after settlement. See [time limits and recovery](MANAGED_RECOVERY.md).
 
 <a id="placement"></a>
 
@@ -218,7 +224,7 @@ After reviewing the quote, `run = client.runs.submit(**job)` starts paid work. U
 | `countries` | `list[str]` | `[]` | Up to 64 two-letter uppercase country codes such as `US`. |
 | `regions` | `list[str]` | `[]` | Up to 64 provider region names. |
 | `min_vram_gib` | `int` | `1` | Minimum memory per GPU, 1–4,096 GiB. |
-| `min_disk_gib` | `int` | `0` | Minimum disk space, 0–65,536 GiB. |
+| `min_disk_gib` | `int` | `0` | Minimum disk space, 0–65,536 GiB. If the inputs or `expected_output_bytes` reach 8 MiB, Dorbit also requires the combined input and estimated output size rounded up to GiB plus 1 GiB. Multiple independent single-GPU commands count two input copies. Allow extra space for dependencies, snapshots and scratch files. |
 
 <a id="environment"></a>
 
@@ -226,21 +232,24 @@ After reviewing the quote, `run = client.runs.submit(**job)` starts paid work. U
 
 | Argument | Type | Default | Behavior and limits |
 | --- | --- | --- | --- |
-| `project` | `str / Path` | `None` | Local project directory. Up to 128 files and 320 MiB including `inputs`. Matching files in the same account may be reused for up to 24 hours from settlement start. Provider storage has a separate lifetime. |
+| `project` | `str / Path` | `None` | Local directory. Up to 4,096 files, a 768 KiB compact manifest and 64 GiB total with object storage, including `inputs`. The local storage fallback accepts 320 MiB. See [input limits and retries](MANAGED_INPUTS.md). |
 | `staging` | `bool` | `False` | Try to retain verified large project inputs near the GPU for later runs. Requires a supporting deployment and account. |
 | `staging_retention_seconds` | `int` | `86400` | 60–604800 seconds after each verified use of that copy. Requires `staging=True`. |
-| `inputs` | `dict[str, bytes]` | `None` | Relative paths mapped to bytes. Without `project` the limit is 128 files and 64 MiB. Do not duplicate or overlap project paths. |
+| `inputs` | `dict[str, bytes]` | `None` | Relative paths mapped to in-memory bytes. The SDK automatically uses the project protocol above 64 MiB or 128 files. The same overall project limits apply. Use unique paths that do not overlap. |
 | `image` | `str` | `None` | Public Docker Hub or GHCR tag, e.g. `dorbitai/run-base:pytorch-2.8.0-cu128-r2`. Resolved separately at preview and submit. Choose either this or `runtime_image`. |
 | `runtime_image` | `str` | `None` | Pin an image with `repository@sha256:` followed by 64 lowercase hex digits. Use a compatible Linux/amd64 image with the Dorbit SSH service. |
 | `requirements` | `str` | `None` | Relative file in the uploaded project or inputs. Use `requirements="requirements.txt"`. Remove a leading `./` if you get `Unsafe relative file path`. Missing or excluded files raise `ValueError` locally. Runs `python -m pip install -r FILE`. Choose at most one of `requirements`, `setup` and `setup_command`. |
 | `setup` | `str / list[str] / tuple` | `None` | Runs before training as a separate process within the lease. Same syntax as `command`. Use `env` for variables needed by both processes. |
 | `setup_command` | `list[str]` | `[]` | Raw setup argv, up to 128 arguments. |
 | `env` | `dict[str, str]` | `None` | Up to 32 non-secret pairs sent even on preview. Names match `[A-Za-z_][A-Za-z0-9_]{0,63}`. Avoid `DORBIT_*`, `CUDA_VISIBLE_DEVICES` and credential names or suffixes. Values ≤4,096 UTF-8 bytes without NUL. |
-| `secrets` | `dict[str, str]` | `{}` | Up to 16 credentials named `[A-Z][A-Z0-9_]{0,63}_(TOKEN\|SECRET\|PASSWORD\|KEY)`. Values 1–4,096 UTF-8 bytes without NUL. Supplying credentials disables log access and SSH. |
-| `registry_auth` | `dict[str, str]` | `None` | Image pull credentials with `username` and `password`. Use a pinned image and short-lived repository-scoped read token. All startup candidates may read the image. Disables logs and SSH. |
-| `debug_seconds` | `int` | Off | 1–600. One command on one GPU without credentials. Enables SSH during execution and reserves extra **billable time on failure**. Success releases normally. |
+| `secrets` | `dict[str, str]` | `{}` | Up to 16 credentials named `[A-Z][A-Z0-9_]{0,63}_(TOKEN\|SECRET\|PASSWORD\|KEY)`. Values 1–4,096 UTF-8 bytes without NUL. Credentials disable SSH and suppress logs by default. |
+| `registry_auth` | `dict[str, str]` | `None` | Image pull credentials with `username` and `password`. Use a pinned image and short-lived repository-scoped read token. Caps simultaneous launch width at one per lease. Sequential hosts can still read the image and pull token. SSH is disabled. Logs require explicit opt-in. |
+| `redacted_logs` | `bool` | `False` | Enable literal credential filtering and encrypted GPU capture for trusted credentialed jobs. All credentials, including registry username, must be 4–4096 UTF-8 bytes. See [limitations](MANAGED_DEBUG.md#protect-credentials-and-private-inputs). |
+| `debug_seconds` | `int` | Off | 1–600. One host, including multi-GPU pools, without credentials or automatic restarts. Enables SSH during execution and reserves extra **billable time on failure**. Success releases normally. |
 
 `.gitignore`, `.dorbitignore` and built-in safety rules affect project selection. Use `preview_files` to check the selected files. Only rules in the selected project tree apply. Linked ignore files are rejected. Use portable relative paths up to 256 characters with ASCII letters, digits and `._+/-`. Avoid empty, `.` or `..` components.
+
+For large projects, keep the files on disk. The SDK streams the selected files and resumes verified multipart uploads with the same UUID. Unsubmitted S3 inputs expire after 24 hours. Local uploads expire after one hour. Submitted S3 inputs remain available for eligible retries and enter cleanup at settlement. Provider staging has an independent lifetime. See [large project uploads](MANAGED_INPUTS.md) and the [runnable example](examples/large_inputs.py).
 
 <a id="artifacts"></a>
 
@@ -248,10 +257,16 @@ After reviewing the quote, `run = client.runs.submit(**job)` starts paid work. U
 
 | Argument | Type | Default | Behavior and limits |
 | --- | --- | --- | --- |
-| `outputs` | `list[str]` | `[]` | Up to 64 relative selectors. End a directory with `/`. Up to 512 ordinary files totaling 16 MiB per job. Keep selectors disjoint. Oversize files are skipped. A missing requested output prevents success even if the process exits 0. Check `items[].missing_outputs`. |
-| `checkpoint` | `str` | `None` | Periodic snapshot file up to 4 MiB. Replace it atomically. Sampling is best effort, about every 5 s. Resume explicitly using the saved bytes. |
-| `checkpoint_output` | `str` | `None` | One separate final file up to 512 MiB per job, up to four independent jobs. Collected after execution when possible. Keep it outside `outputs`. |
-| `checkpoint_retention_seconds` | `int` | `86400` | 86,400–604,800 seconds from the start of settlement. Only for `checkpoint_output`. Ordinary outputs and periodic snapshots retain their 24-hour window. |
+| `outputs` | `list[str]` | `[]` | Up to 64 disjoint relative paths. End a directory with `/`. Include final models and checkpoints here. Up to 512 regular files per job. The literal `tasks/{task}/` enables early collection in a multi-GPU pool with at least two commands. |
+| `output_retention_seconds` | `int` | `None` | 3,600–604,800 seconds for all `outputs`, starting when settlement begins. Omit for 86,400 seconds. Setting this explicitly reserves at least 600 seconds for transfer, even at the default retention. |
+| `expected_output_bytes` | `int` | `None` | Estimated total bytes per independent job, from 0 through `max_output_bytes_per_job`. Use the combined estimate for a shared pool. A positive estimate reserves extra time for hashing and transfer. |
+| `checkpoint` | `str` | `None` | Periodically save one file for recovery. Replace it atomically. S3 snapshots require a filesystem that supports hard links. The latest verified snapshot expires 24 hours after settlement starts. |
+| `checkpoint_output` | `str` | `None` | Legacy final file, up to 512 MiB per job, up to four independent jobs. Keep its path separate from `outputs`. Use `run.download_checkpoint()`. |
+| `checkpoint_retention_seconds` | `int` | `None` | 86,400–604,800 seconds from the start of settlement, only for `checkpoint_output`. Omit for 86,400 seconds. |
+
+Both `output_retention_seconds` and `expected_output_bytes` require nonempty `outputs` and an S3-enabled server. Either conflicts with `checkpoint_output`. You can continue using `checkpoint_output` alongside disjoint output paths if you omit both new options.
+
+Check `output_backend` in preview. With `"s3"`, **each job** can save up to the smaller of 64 GiB and 128 GiB divided by `jobs`. A periodic snapshot can use the smaller of 8 GiB and 32 GiB divided by `jobs`. With `"inline"`, the caps are 16 MiB for the job’s outputs and 4 MiB for a snapshot. A missing requested output prevents success even after exit 0. Check `items[].missing_outputs` and download available files before expiry, including during settlement. See [capacity, transfer time and migration](MANAGED_OUTPUTS.md).
 
 <a id="control"></a>
 
@@ -303,7 +318,7 @@ run.retire()
 
 **Returns** `dict`
 
-**Irreversible.** After settlement, removes status and saved outputs and permanently retires the ID. Returns `id` and `state="retired"`. An active Run raises `DorbitError` with code `run_active`. Download required files first.
+**Irreversible.** After settlement, removes access to status and saved files and permanently retires the ID. S3 deletion runs asynchronously. A previously issued URL can remain usable until it expires or the object is deleted. Returns `id` and `state="retired"`. An active Run raises `DorbitError` with code `run_active`. Download required files first.
 
 <a id="logs"></a>
 
@@ -316,24 +331,36 @@ run.retire()
 ### `run.logs`
 
 ```text
-run.logs(index=0, *, stream='stdout', task=0)
+run.logs(index=0, *, stream='stdout', task=0, attempt=None)
 ```
 
 **Returns** `str`
 
-UTF-8 snapshot of `stdout` or `stderr`. Set `task=-1` for setup. Each stream retains its first 256 KiB. Truncation or a missing final snapshot emits a `RuntimeWarning`. With the default warning settings, the method still returns the saved text. Look for `log_tail` in the job receipt. Credentials disable access.
+UTF-8 snapshot of `stdout` or `stderr`. Set `task=-1` for setup. Each stream retains a rolling window of up to 2 MiB. Use a zero-based `attempt` to read a previous dispatch. The default selects the current attempt. Truncation or a missing final snapshot emits a `RuntimeWarning`. Logs expire 24 hours after settlement starts or at early retirement. Credentialed Runs require `redacted_logs=True` and never include `log_tail`.
 
 <a id="fn-run-follow_logs"></a>
 
 ### `run.follow_logs`
 
 ```text
-run.follow_logs(index=0, *, stream='stdout', task=0, interval=2, timeout=None)
+run.follow_logs(index=0, *, stream='stdout', task=0, interval=2, timeout=None, offset=0, cursor=None)
 ```
 
 **Returns** `Iterator[str]`
 
-Yields new text chunks from the start, possibly splitting lines, until the stream closes. Same limits as `logs` and polling rules as `wait`. Check settlement separately.
+Yields new text chunks, possibly splitting lines, until the stream closes. Polling retries transient disconnects. Use the byte offset and cursor from `log_page` to reconnect to the same dispatch. During live following an automatic restart issues a warning and tracking resumes at the start of the newer attempt. Check settlement separately.
+
+<a id="fn-run-log_page"></a>
+
+### `run.log_page`
+
+```text
+run.log_page(index=0, *, stream='stdout', task=0, offset=0, cursor=None, attempt=None)
+```
+
+**Returns** `dict`
+
+Read up to 256 KiB of `data` as bytes. HTTP uses base64. The response includes `size`, `offset`, `next_offset`, `end_offset`, `attempt`, `cursor`, `truncated`, `complete` and `final_snapshot`. Persist `next_offset` and `cursor` after processing each page. The cursor identifies one Run, attempt, job, task and stream. A mismatched cursor or offset past the end returns HTTP 409 (`log_reset`). An evicted prefix sets `truncated` and advances `offset` to the earliest retained byte. Drain through `end_offset` even when `complete` is true. A false `final_snapshot` at completion means the tail may be missing. See [reader example](MANAGED_DEBUG.md#resume-reading).
 
 <a id="fn-run-connect"></a>
 
@@ -345,7 +372,7 @@ run.connect()
 
 **Returns** `ContextManager[Node]`
 
-Use `with run.connect() as node:` during a debug-enabled Run or its failure window. Each connection uses a fresh in-memory key and short-lived certificate. No personal key registration. Closing SSH leaves the Run active.
+Use `with run.connect() as node:` during a debug-enabled Run or its failure window. Each connection uses a fresh in-memory key and short-lived certificate. The gateway rechecks the Run, lease and deadline while connected. Each SSH user has unrestricted access to every command on the host. Closing SSH leaves the Run active.
 
 <a id="fn-node-run"></a>
 
@@ -412,7 +439,7 @@ run.outputs(index=0)
 
 **Returns** `dict[str, bytes]`
 
-Fetch verified ordinary outputs by relative path. Excludes the large final checkpoint. Missing saved outputs or a checksum mismatch can raise `ValueError`.
+Read up to 16 MiB of verified files from `outputs` in memory, keyed by relative path. Includes final checkpoints selected through `outputs`. Excludes the separate legacy `checkpoint_output`. An empty manifest, a total above 16 MiB or a checksum mismatch can raise `ValueError`. For larger sets, use `download_outputs`.
 
 <a id="fn-run-download"></a>
 
@@ -424,7 +451,7 @@ run.download(name, target, *, index=0)
 
 **Returns** `Path`
 
-Download one saved relative filename, including a final checkpoint, to a local file. Retry with the same target to resume. After SHA-256 verification the file replaces the target atomically. Use an existing trusted parent directory.
+Download one saved relative path, including a legacy final checkpoint. Use an existing trusted parent directory. Retry with the same target to resume. For S3 files the SDK reads byte ranges directly over HTTPS and refreshes short-lived signed URLs. After SHA-256 verification the file replaces the target atomically.
 
 <a id="fn-run-download_outputs"></a>
 
@@ -436,7 +463,7 @@ run.download_outputs(target, *, index=0)
 
 **Returns** `Path`
 
-Verify ordinary outputs and publish them together under a new directory. The parent must exist. An existing target raises `FileExistsError`.
+Download files in the current `outputs` manifest, preserving relative paths. Excludes `checkpoint_output`. The SDK warns if the Run is still active or reports missing files. An existing target raises `FileExistsError`. Use a trusted existing parent. For S3 downloads the SDK can reuse partial files and verified siblings on retry. It publishes the new directory only after all files in that manifest verify. See [interrupted downloads](MANAGED_OUTPUTS.md#resume-a-download).
 
 <a id="fn-run-checkpoint"></a>
 
@@ -448,7 +475,19 @@ run.checkpoint(index=0)
 
 **Returns** `bytes`
 
-Read the most recent complete periodic snapshot. It may lag training. If none is available, this raises `DorbitError` with code `output_not_found`.
+Read the most recent complete periodic snapshot into memory. It may lag training. If none is available, this raises `DorbitError` with code `output_not_found`. Snapshots over 4 MiB return HTTP 413 (`snapshot_too_large`).
+
+<a id="fn-run-download_snapshot"></a>
+
+### `run.download_snapshot`
+
+```text
+run.download_snapshot(target, *, index=0)
+```
+
+**Returns** `Path`
+
+Save the latest verified periodic `checkpoint`, even during training. The SDK refreshes signed URLs for the same S3 version while available, verifies the SHA-256 digest and replaces the local file atomically. A previous version can stay pinned for up to 900 seconds. See [snapshot rotation](MANAGED_OUTPUTS.md#save-training-progress).
 
 <a id="fn-run-download_checkpoint"></a>
 
@@ -460,7 +499,7 @@ run.download_checkpoint(target, *, index=0)
 
 **Returns** `Path`
 
-Download `checkpoint_output` in verified 4 MiB chunks. The same resume and replacement rules as `download` apply. Missing final metadata raises `ValueError`.
+Download the legacy `checkpoint_output` in verified 4 MiB chunks. The same resume and replacement rules as `download` apply. Missing final metadata raises `ValueError`.
 
 <a id="quote"></a>
 
@@ -471,13 +510,21 @@ Download `checkpoint_output` in verified 4 MiB chunks. The same resume and repla
 | `quoted_at` `valid_until` `binding` | Unix seconds. Prices are advisory for 30 s. Offers are checked again at acquisition. |
 | `compatible` `admission_blocker` `wait_reason` | Check for matching offers and the reason a request might wait or be blocked. No capacity is reserved. |
 | `lowest_observed_hourly_usd` | When `wait_reason` is `hourly_cap`, this is the lowest hourly price observed for an offer meeting the other placement criteria. A separate admission blocker takes precedence. Inventory can be partial. Wait or preview again with a higher `max_hourly_usd` if it fits your budget. The service never changes your cap. |
+| `logs_enabled` `debug_allowed` | Whether the current options permit log capture and whether the job supports SSH. SSH still requires `debug_seconds` at submission. For credentialed Runs check `unchecked` for missing credential, image or GPU encryption checks. |
 | `inventory_complete` `unchecked` | Coverage and checks still pending. An incomplete search cannot establish that no supply exists. |
 | `choices` `resolved_image` | Candidate provider, model, hourly rate, probe, image hint and estimated job cost when known. The resolved image digest can be used to pin a later submission. |
 | `estimated_total_usd` `initial_hold_usd` | Estimate based on the leading offer across jobs without reuse, or `None`. For batches, reserved time for the next job increases the hold and lease lifetime. The estimate excludes that idle allowance. The initial hold is the reservation for the first lease. Final charges appear in `charged_usd`. |
 | `full_parallel_hold_usd` `all_fresh_hold_usd` | Reservation ceilings for requested concurrency and for every job using a fresh lease, respectively. |
+| `input_bytes` `max_input_bytes` `max_input_files` | Total selected bytes, upload mode limit and maximum file count. |
+| `input_transfer_seconds` `input_transfer_usd_at_hourly_cap` | Estimated transfer time and equivalent compute cost for one lease at the hourly cap, before billing rounding. |
+| `output_backend` `max_output_bytes_per_job` `max_checkpoint_bytes` | `s3` or `inline` and the separate size limits for final outputs and each periodic snapshot. |
+| `reserved_output_bytes` | Estimated S3 space to reserve across all jobs, including temporary and recovery snapshots. Independent of the transfer estimate. |
+| `output_timeout_seconds` `estimated_transfer_capacity_bytes` `output_size_advisory` | Per-job transfer window, estimated bytes that fit and an optional reminder to set `expected_output_bytes`. S3 planning assumes 12 MiB/s including hashing. Actual throughput varies. |
+| `output_retention_seconds` `max_checkpoint_output_bytes` `checkpoint_retention_seconds` | Retention of `outputs`, then the size limit and retention of the legacy final checkpoint. |
 | `command_count` `jobs` `gpu_count` | Commands, independently scheduled jobs and GPUs per host. Multiple commands on a shared multi-GPU host form one job. |
 | `command_parallelism` `gpus_per_command` | Planned concurrent commands and GPU group size. `max_parallel` controls independent jobs. GPU groups control concurrency within a shared host. |
-| `estimated_waves` `expected_seconds_per_lease` | Number of groups assuming equal lengths, and expected work time used in the first lease quote. On a shared host this is the number of groups times `expected_seconds`. Startup, transfer and output collection are separate. |
+| `estimated_waves` `expected_seconds_per_lease` | Number of groups assuming equal lengths, and expected work time used in the first lease quote. On a shared host this is the number of groups times `expected_seconds`, capped at the requested timeout. Startup, transfer and output collection are separate. |
+| `lease_extension_seconds` `funded_runtime_seconds` | Extra time funded beyond the estimate and total planned work time including that extension. Unused startup time can provide additional slack within the requested timeout. |
 | `max_parallel` `budget_parallelism` `budget_limited` | Requested parallelism bounded by job count, affordable fresh leases at once and whether budget restricts parallelism. |
 | `launch_width` `lease_ttl_seconds` `reuse_estimate` | Planned launch width for a fresh lease, lease duration in seconds and potential reuse. `possible` depends on prior success and remaining lease time. |
 | `retry_scope` `recovery_pricing` `startup_price_basis` | `retry_scope="none"` disables host replacement. With Vast, a failed host can be excluded and the next lowest eligible price can rise. Absolute price limits still apply. |
@@ -491,21 +538,30 @@ Download `checkpoint_output` in verified 4 MiB chunks. The same resume and repla
 | `id` `state` `action` `reason` | UUID string, lifecycle state, recommended action and optional reason. See [recovery](#recovery) before repeating a command. |
 | `billing` `cleanup` `charged_usd` | Billing can be `not_started`, `potentially_billable` or `settled`. Confirm a terminal state, `cleanup="confirmed"` and `billing="settled"` before reporting a final cost. |
 | `items` | Per-job details. Use job `index` starting at 0. One shared multi-GPU job has index 0. Optional fields may arrive later or remain absent. |
-| `items[].tasks` | For a shared host, command results in submission order. Each entry includes `index` and `state`. Check `slot` (a zero-based GPU group), `exit_code`, `reason` and `command_duration_seconds` when present. Live samples can lag. If a final receipt is lost, `observed_only: true` marks provisional results and unfinished tasks become `unknown`. Check artifacts before retrying. |
+| `items[].tasks` | For a shared host, command results in submission order. Each entry includes `index` and `state`. Check `slot` (a zero-based GPU group), `cuda_visible_devices` (a list of device identifiers), `exit_code`, `reason` and `command_duration_seconds` when present. Live samples can lag. If a final receipt is lost, `observed_only: true` marks provisional results and unfinished tasks become `unknown`. Check artifacts before retrying. |
 | `items[].choice` `items[].launch_width` `items[].retries` | Selected offer and probe history, startup width (0 for warm reuse) and recovery count. `recent_image_hint` signals past use. Cache hits are unverified. |
 | `items[].scheduling` `items[].warm` `items[].shared_setup_reused` | Scheduling decision, lease reuse and actual setup reuse. Inspect each separately. |
-| `reused_input_bytes` `items[].stage_seconds` | Bytes skipped between client and Dorbit, and seconds spent preparing data on the GPU host. |
+| `input_expires_at` | Unix timestamp for an unsubmitted S3 upload. Resume before this deadline. |
+| `reused_input_bytes` `items[].stage_seconds` | Bytes skipped by local file reuse when available, and seconds spent preparing data on the GPU host. |
 | `items[].ready_seconds` `items[].first_step_upper_seconds` `items[].first_step_done_upper_seconds` | Readiness and optional upper bounds for the first training step to start and finish. Readiness alone does not measure training start. |
 | `lease_charges` | Settled compute charges by lease, in acquisition order. Each entry contains `charged_usd` and, when available, `billed_seconds` and `hourly_usd`. Jobs sharing a lease share one charge. Compute time from readiness to cutoff rounds up to full minutes. The charge is rounded to cents and capped by the hold. Use `charged_usd` for the final Run total. |
-| `items[].command_seconds` | Seconds from job start until command dispatch. Includes startup. |
+| `items[].command_seconds` `items[].command_limit_seconds` | Seconds from job start until dispatch, and the planned supervisor limit including setup. On recovery the original deadline can further shorten execution. |
 | `items[].command_duration_seconds` | Execution time on the GPU host excluding setup and transfer. Reports the longest task for concurrent commands on one host. May be absent before completion. |
 | `items[].setup_exit_code` `items[].exit_code` `items[].failure_stage` `items[].missing_outputs` | A setup that ran successfully reports zero. A reused setup does not run again. Check setup and command exit codes, failure stage and uncollected files independently. Failed jobs can have usable files. |
 | `logs_enabled` `workdir` `setup_workdir` `debug_until` | Log availability, project paths relative to the SSH home, and the failure inspection deadline in Unix seconds when applicable. |
-| `outputs_available` `outputs_expire_at` `checkpoint_output_available` `checkpoint_expires_at` | Check ordinary files and the separate final checkpoint against their own expiry times. Download before expiry or retirement. |
+| `items[].outputs` | Available relative paths mapped to `size` in bytes, `sha256` and, for S3 files, `storage="s3"`. A file can appear before the job or Run finishes. |
+| `items[].tasks[].outputs_state` | For `tasks/{task}/`, `pending` during collection, `available` once the task’s files verify, or `incomplete` if collection cannot finish. Check the command exit separately. |
+| `outputs_available` `outputs_expire_at` `outputs_expired` | Whether any selected files are available, their expiry in Unix seconds and whether the window closed. Retention can end before `wait()` returns. |
+| `items[].checkpoint_at` `ancillary_expires_at` | Latest saved snapshot time when available, and expiry for periodic snapshots and logs, in Unix seconds. |
+| `checkpoint_output_available` `checkpoint_expires_at` | Availability and expiry of the separate legacy final checkpoint. |
 
 <a id="recovery"></a>
 
 ## Recovery and errors
+
+After dispatch, automatic recovery requires explicit opt-in with `max_restarts`. Dorbit waits for confirmed host loss, cleanup and settlement before acquiring another machine. It restores the last verified snapshot to the same relative path, then reruns setup and the command with `DORBIT_RESTART_COUNT` incremented. Setup must preserve the file. Your program must safely repeat work since the saved step. A second restart requires a new snapshot with different contents. A lost client connection or missing SSH reply alone cannot authorize a replay.
+
+Follow the same Run ID. Status can briefly return to `queued`. The service increments `restart_count` when it authorizes a replacement, even if dispatch fails. Check `restart_blocked` for a reason when recovery is refused. `recovery_not_dispatched` means an earlier attempt already reached dispatch. Verify external effects before retrying. See [recovery requirements and billing](MANAGED_RECOVERY.md).
 
 For an HTTP error, catch `dorbit.DorbitError` and inspect `exc.status`, `exc.code`, `exc.param` and `str(exc)`. A failed training command usually appears in a receipt. The client can return normally.
 
@@ -516,13 +572,21 @@ For an HTTP error, catch `dorbit.DorbitError` and inspect `exc.status`, `exc.cod
 | `completed` `failed` `cancelled` | All three terminate `wait()`. Check the receipt and retrieve available files before deciding to retry. |
 | `outcome_unknown` `verify_before_retry` | When `action` asks for verification, inspect `unknown_indices` and external side effects first. `undispatched_indices` lists jobs confirmed to have missed dispatch. |
 | `ValueError` `TypeError` `FileExistsError` | Check arguments, paths and checksums or choose a new output directory. Local errors can occur after a Run was accepted. |
-| `TimeoutError` `httpx.TransportError` | Read `runs.get(saved_id).status()`. After a failed submission, retry only with the original UUID and identical content if needed. |
+| `ConnectionError` `TimeoutError` `httpx.TransportError` | Read `runs.get(saved_id).status()`. After a failed submission, retry only with the original UUID and identical content if needed. |
 | `400` `no_affordable_plan` `invalid_value` | Check the hourly and total limits, estimated duration and placement filters. For invalid arguments, inspect `exc.param` when present. |
 | `401` `403` | Check dev URL, key and `leases` scope. `logs_disabled` and `debug_disabled` describe Run settings. Changing credentials cannot enable those features on an existing Run. |
 | `402` `insufficient_credits` | Available balance must cover concurrent Run limits. Wait for settlement or adjust the proposed budget. |
 | `404` `run_not_found` `output_not_found` | Verify the account, UUID, job index and file availability. |
 | `409` `run_conflict` `inputs_incomplete` `run_expired` | Check for changed settings or missing uploads. An ID retired by `retire()` cannot be reused. |
+| `409` `output_storage_unavailable` | This request needs S3 output storage. Check the deployment before submitting. |
+| `409` `snapshot_in_use` | A download still pins an older snapshot. Retry later. |
+| `410` `snapshot_replaced` `outputs_expired` | Restart a snapshot download from the latest version if available. Expired outputs cannot be recovered via the API. |
+| `413` `outputs_too_large` `snapshot_too_large` | Use `download_outputs()` or `download_snapshot()` to stream files. |
+| `429` `output_capacity` | Wait for cleanup or retire settled Runs after saving their files. |
 | `409` `debug_unavailable` `run_active` | Check that the debug window is open. Wait for settlement before retirement. |
+| `410` `run_expired` | The input upload window closed. Check status before choosing a new UUID. |
+| `429` `input_capacity` | Resume or cancel unused uploads and allow time for verified deletion. |
+| `503` `inputs_unavailable` | Wait for input storage to recover, then retry the same UUID. |
 | `410` `logs_expired` | Saved logs have expired. Check for diagnostic files you already downloaded. |
 | `429` `run_capacity` `503` `runs_unavailable` | Back off before retrying. Verify the deployment supports Managed Runs. Keep the original ID on submission retries. |
 
@@ -534,7 +598,7 @@ Base URL is `https://dev.dorbit.ai/api/compute/v1`. Send `Authorization: Bearer 
 
 For generated clients, select the bundled YAML or set the full base URL above explicitly.
 
-The SDK converts `command` into `commands`, `setup` or `requirements` into `setup_command`, and local projects into file manifests with `project=true`. At the HTTP layer `inputs` contains `path`, `size` and `sha256`. File bytes are uploaded separately. A 202 response acknowledges a request. Poll the Run to learn the outcome.
+The SDK converts `command` into `commands`, `setup` or `requirements` into `setup_command`, and local projects into file manifests with `project=true`. At the HTTP layer `inputs` contains `path`, `size` and `sha256`. The SDK transfers file bytes separately. See the [multipart input protocol](MANAGED_INPUTS.md#http-clients) and [direct output downloads](MANAGED_OUTPUTS.md#http-clients). A 202 response acknowledges a request. Poll the Run to learn the outcome.
 
 | HTTP | Path | operationId | Success |
 | --- | --- | --- | --- |
@@ -543,7 +607,10 @@ The SDK converts `command` into `commands`, `setup` or `requirements` into `setu
 | `DELETE` | `/runs/staging/{staging_id}` | `deleteManagedStaging` | `200` |
 | `DELETE` | `/runs/staging` | `clearManagedStaging` | `200` |
 | `POST` | `/runs/preview` | `previewManagedRun` | `200` |
+| `GET` | `/runs/{run_id}/input-limits` | `getManagedInputLimits` | `200` |
 | `POST` | `/runs/{run_id}/prepare` | `prepareManagedProject` | `200` |
+| `POST` | `/runs/{run_id}/input-parts/{number}` | `signManagedInputPart` | `200` |
+| `POST` | `/runs/{run_id}/seal-inputs` | `sealManagedInputs` | `200` |
 | `PUT` | `/runs/{run_id}/files/{sha256}/parts/{index}` | `uploadManagedFile` | `200` |
 | `PUT` | `/runs/{run_id}/parts/{index}` | `uploadManagedInput` | `200` |
 | `PUT` | `/runs/{run_id}` | `submitManagedRun` | `202` |

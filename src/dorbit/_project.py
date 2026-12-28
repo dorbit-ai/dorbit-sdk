@@ -4,12 +4,13 @@ import os
 import re
 import stat
 import warnings
+from dataclasses import dataclass
 from pathlib import Path
 
 from pathspec import GitIgnoreSpec
 
-_MAX_FILES = 128
-_MAX_BYTES = 320 * 1024 * 1024
+_MAX_FILES = 4096
+_MAX_BYTES = 64 << 30
 _IGNORE = (".gitignore", ".dorbitignore")
 _PRIVATE = {
     *_IGNORE,
@@ -107,6 +108,42 @@ def safe_path(name):
     return name
 
 
+@dataclass(frozen=True)
+class LocalFile:
+    path: Path
+    meta: os.stat_result
+
+    @property
+    def size(self):
+        return self.meta.st_size
+
+    def _check(self, current):
+        fields = ("st_dev", "st_ino", "st_ctime_ns", "st_mtime_ns", "st_size")
+        if not stat.S_ISREG(current.st_mode) or any(
+            getattr(self.meta, field) != getattr(current, field) for field in fields
+        ):
+            raise ValueError("Project changed during snapshot")
+
+    def blocks(self, block_size):
+        if self.path.resolve(strict=True) != self.path:
+            raise ValueError("Project path changed to a symlink")
+        flags = (os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+                 | getattr(os, "O_BINARY", 0) | getattr(os, "O_NONBLOCK", 0))
+        with os.fdopen(os.open(self.path, flags), "rb") as f:
+            self._check(os.fstat(f.fileno()))
+            left = self.size
+            while left:
+                data = f.read(min(block_size, left))
+                if not data:
+                    raise ValueError("Project changed during snapshot")
+                left -= len(data)
+                yield data
+            if f.read(1):
+                raise ValueError("Project changed during snapshot")
+            self._check(os.fstat(f.fileno()))
+            self._check(self.path.lstat())
+
+
 def _read(path, limit):
     if path.resolve(strict=True) != path:
         raise ValueError("Project path changed to a symlink")
@@ -190,7 +227,7 @@ def _walk(folder, excluded, prefix="", rules=((), ())):
 
 
 def snapshot(project, inputs, *, excluded=None):
-    """Freeze bytes once so a later edit cannot change a prepared upload."""
+    """Record regular files without reading their contents into memory."""
     root = Path(project)
     if not str(project) or root.is_symlink() or not root.is_dir():
         raise ValueError("project must be an existing directory, not a symlink")
@@ -208,15 +245,17 @@ def snapshot(project, inputs, *, excluded=None):
         remaining -= len(data)
         files[name] = data
     if remaining < 0 or len(files) > _MAX_FILES:
-        raise ValueError("Project exceeds 128 files or 320 MiB")
+        raise ValueError("Project exceeds 4096 files or 64 GiB")
     for name, path in _walk(root, excluded):
         if name in files:
             raise ValueError(f"Duplicate project input: {name}")
         if len(files) >= _MAX_FILES:
-            raise ValueError("Project exceeds 128 files")
-        data = _read(path, remaining)
-        files[name] = data
-        remaining -= len(data)
+            raise ValueError("Project exceeds 4096 files")
+        info = path.lstat()
+        if not stat.S_ISREG(info.st_mode) or info.st_size > remaining:
+            raise ValueError(f"Project file exceeds the remaining allowance: {name}")
+        files[name] = LocalFile(path, info)
+        remaining -= info.st_size
     for name in files:
         parts = name.split("/")
         if any("/".join(parts[:i]) in files for i in range(1, len(parts))):
