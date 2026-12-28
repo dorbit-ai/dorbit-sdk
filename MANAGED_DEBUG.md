@@ -131,15 +131,15 @@ immediately. Use `runs.delete_staging(staging_id)` to revoke that dataset and
 
 ## Understand the trust boundary
 
-Read [Dorbit’s access commitments](https://dev.dorbit.ai/api/terms/managed-runs#access)
-and the [provider directory](https://dev.dorbit.ai/api/terms/cloud-providers#providers).
-Use only public or synthetic workloads on dev. A private image does not hide
-its contents from a privileged host administrator.
+Submit a Run only if you agree to the [Dorbit terms for Managed Runs](https://dev.dorbit.ai/api/terms/managed-runs#dev) and any provider terms that apply to you. Review [provider terms and access information](https://dev.dorbit.ai/api/terms/cloud-providers#providers) for all services involved. You decide whether dev meets your confidentiality requirements for private code, weights and other data. A private registry cannot prevent a privileged host administrator from reading a pulled image.
+
+Use `clouds` to limit which GPU providers Dorbit can try, including replacements.
+The setting does not restrict storage services used for uploads, staging, results
+or backups. Review [Dorbit’s access commitments](https://dev.dorbit.ai/api/terms/managed-runs#access) before sharing your project.
 
 Dorbit's service and the chosen GPU host can read your project, environment,
 models and outputs. A privileged provider or a compromised image can read
-process memory and files. Keep private work off dev regardless of provider or
-image. Cache encryption protects copies at rest. It cannot guarantee physical
+process memory and files. Cache encryption protects copies at rest. It cannot guarantee physical
 erasure of data, image layers, temporary files or provider backups.
 
 With `registry_auth`, the server limits startup to one simultaneous candidate

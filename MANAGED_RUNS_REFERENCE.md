@@ -12,7 +12,9 @@ Use the Python SDK to submit GPU work to the Dorbit dev service and retrieve it 
 
 ## Client and authentication
 
-The service and selected GPU hosts can read staged files. Use public or synthetic workloads on the dev service. See the [Managed Runs terms](https://dev.dorbit.ai/api/terms/managed-runs) and [cloud provider terms and data access](https://dev.dorbit.ai/api/terms/cloud-providers#providers). Keep keys out of source files, images, commands and logs.
+Submit a Run only if you agree to the [Dorbit terms for Managed Runs](https://dev.dorbit.ai/api/terms/managed-runs#dev) and any provider terms that apply to you. Review [provider terms and access information](https://dev.dorbit.ai/api/terms/cloud-providers#providers) for all services involved. You decide whether dev meets your confidentiality requirements for private code, weights and other data.
+
+Any launch candidate can read your container image, even if another host runs the job. Dorbit and selected GPU hosts can read staged files. Keep keys out of source files, images, commands and logs.
 
 ```python
 import os
@@ -273,7 +275,7 @@ for provider in ("vast", "runpod"):
 
 On dev, the default pool is Vast and RunPod. Lambda requires a deployment that enables it. Managed Runs and direct leases accept the same provider names. An unsupported name invalidates the entire request, even when other names are valid. A valid provider can still have no eligible offers. Check `admission_blocker`, the GPU model and the credit hold before submitting. The selected provider appears in `items[].choice.provider` when available.
 
-Use only public or synthetic workloads on dev. Automatic restart from checkpoints requires Vast. Provider-local input volumes are available only on eligible Vast and RunPod hosts. See [input reuse](#parameters) for the separate S3 upload cache.
+Review all eligible providers, including possible replacements. The `clouds` filter applies to GPU placement. Storage for uploads, staging and backups can involve other services. Automatic restart from checkpoints requires Vast. Provider-local input volumes are available only on eligible Vast and RunPod hosts. See [input reuse](#parameters) for the separate S3 upload cache.
 
 ### Choose a host for a longer batch
 
@@ -319,7 +321,7 @@ The price cap in this example can leave no eligible offers. For a three-hour est
 | `setup_command` | `list[str]` | `[]` | Raw setup argv, up to 128 arguments. |
 | `env` | `dict[str, str]` | `None` | Up to 32 non-secret pairs sent even on preview. Names match `[A-Za-z_][A-Za-z0-9_]{0,63}`. Avoid `DORBIT_*`, `CUDA_VISIBLE_DEVICES` and credential names or suffixes. Values ≤4,096 UTF-8 bytes without NUL. |
 | `secrets` | `dict[str, str]` | `{}` | Up to 16 credentials named `[A-Z][A-Z0-9_]{0,63}_(TOKEN\|SECRET\|PASSWORD\|KEY)`. Values 1–4,096 UTF-8 bytes without NUL. Credentials disable SSH and suppress logs by default. |
-| `registry_auth` | `dict[str, str]` | `None` | Image pull credentials with `username` and `password`. Use a pinned image and short-lived repository-scoped read token. Caps simultaneous launch width at one per lease. Sequential hosts can still read the image and pull token. SSH is disabled. Logs require explicit opt-in. Use only public or synthetic content on dev, including in private images. |
+| `registry_auth` | `dict[str, str]` | `None` | Image pull credentials with `username` and `password`. Use a pinned image and short-lived repository-scoped read token. Caps simultaneous launch width at one per lease. Sequential hosts can still read the image and pull token. SSH is disabled. Logs require explicit opt-in. Keep credentials out of image layers. See [host access](MANAGED_DEBUG.md#understand-the-trust-boundary). |
 | `redacted_logs` | `bool` | `False` | Enable literal credential filtering and encrypted GPU capture for trusted credentialed jobs. All credentials, including registry username, must be 4–4096 UTF-8 bytes. See [limitations](MANAGED_DEBUG.md#protect-credentials-and-private-inputs). |
 | `debug_seconds` | `int` | Off | 1–600. One host, including multi-GPU pools, without credentials or automatic restarts. Enables SSH during execution and reserves extra **billable time on failure**. Success releases normally. |
 

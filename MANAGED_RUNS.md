@@ -2,7 +2,7 @@
 
 [Managed Runs API reference](MANAGED_RUNS_REFERENCE.md)
 
-Follow the [dev account and key setup](README.md#get-an-api-key) first. These commands use the dev service. Set `DORBIT_API_KEY` in your secret manager with the `leases` scope. Use synthetic data and a trusted GPU image. The Dorbit service receives the job commands and input files and sends them to the selected GPU runtime. Keep secrets out of command arguments, logs, and inputs.
+Follow the [dev account and key setup](README.md#get-an-api-key) first. These commands use the dev service. Set `DORBIT_API_KEY` in your secret manager with the `leases` scope. This example uses synthetic data. Choose a trusted GPU image and review the [Managed Runs terms](https://dev.dorbit.ai/api/terms/managed-runs#dev) before using your own data. The Dorbit service receives the job commands and input files and sends them to the selected GPU runtime. Keep secrets out of command arguments, logs, and inputs.
 
 ## Preview a local project
 
@@ -223,7 +223,7 @@ For a shared GPU pool, select `outputs=["tasks/{task}/"]` and write to `DORBIT_O
 
 See the [runnable comparison](https://github.com/dorbit-ai/dorbit-run-examples/blob/main/STAGING.md) for a generated input and separate timing measurements.
 
-On deployments with provider staging enabled, use this with a non-sensitive project containing at least 32 MiB of files that are each 1 MiB or larger. The small example project alone is below the threshold. Repeat with a fresh Run ID and the same large files. Allow the previous lease to finish cleanup.
+On deployments with provider staging enabled, choose a project you can retain under the applicable storage terms. It must contain at least 32 MiB of files that are each 1 MiB or larger. The small example project alone is below the threshold. Repeat with a fresh Run ID and the same large files. Allow the previous lease to finish cleanup.
 
 ```python
 request = dict(job, staging=True, staging_retention_seconds=3600)
@@ -296,7 +296,7 @@ The logs endpoint returns `complete` once polling can end. `final_snapshot` indi
 
 ## Who sees an image
 
-Use public or synthetic code and data on the development service. **Any launch candidate can pull the image and read its contents**, even if it loses. Keep proprietary code, weights, data and credentials out of image layers. A width of one still permits sequential replacements. Use a temporary, repository-scoped pull-only token. Dorbit and the selected host can read project files. Startup candidates can attach an encrypted cache. Only the selected host receives cache keys and task secrets. See the [trust boundary](MANAGED_DEBUG.md#understand-the-trust-boundary).
+**Any launch candidate can pull the image and read its contents**, even if it loses. Keep credentials out of image layers. Before including private code or weights, check the [Managed Runs terms](https://dev.dorbit.ai/api/terms/managed-runs#dev) and decide whether you can share them with every candidate. A width of one still permits sequential replacements. Use a temporary, repository-scoped pull-only token. Dorbit and the selected host can read project files. Startup candidates can attach an encrypted cache. Only the selected host receives cache keys and task secrets. See the [trust boundary](MANAGED_DEBUG.md#understand-the-trust-boundary).
 
 ## What happens when a host stalls
 

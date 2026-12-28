@@ -52,7 +52,9 @@ export DORBIT_API_KEY
 export DORBIT_COMPUTE_URL=https://dev.dorbit.ai/api
 ```
 
-Review the local file list and the free preview before any paid submission. Use synthetic data. Dorbit and the selected GPU host can read your project. Never put credentials in image layers, file names, arguments or logs.
+Submit a Run only if you agree to the [Dorbit terms for Managed Runs](https://dev.dorbit.ai/api/terms/managed-runs#dev) and any provider terms that apply to you. Review [provider terms and access information](https://dev.dorbit.ai/api/terms/cloud-providers#providers) for all services involved. You decide whether dev meets your confidentiality requirements for private code, weights and other data.
+
+Any launch candidate can read your container image, even if another host runs the job. Dorbit and the selected GPU host can read your project. Review the local file list and the free preview before any paid submission. Never put credentials in image layers, file names, arguments or logs.
 
 ## Run a training project
 

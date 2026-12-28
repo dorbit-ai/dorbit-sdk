@@ -1,6 +1,6 @@
 # Extend a Dorbit GPU image
 
-Use public or synthetic code and data on the development service. **Any launch candidate can pull the image and read its contents**, even if it loses. Keep proprietary code, weights, data and credentials out of image layers. A width of one still permits sequential replacements. Use a temporary, repository-scoped pull-only token. Dorbit and any host selected to stage a project can read its files.
+**Any launch candidate can pull the image and read its contents**, even if it loses. Keep credentials out of image layers. Before including private code or weights, check the [Managed Runs terms](https://dev.dorbit.ai/api/terms/managed-runs#dev) and decide whether you can share them with every candidate. A width of one still permits sequential replacements. Use a temporary, repository-scoped pull-only token. Dorbit and any host selected to stage a project can read its files.
 
 
 The [public Dorbit bases](https://hub.docker.com/r/dorbitai/run-base/tags) include the job user, SSH startup and the Python environment. They target Linux/amd64. No SSH setup or public key registration is needed.
@@ -105,4 +105,4 @@ Save the reference for retries. Run `export REF` before starting a new Python pr
 
 For example, use `docker.io/your-namespace/training@sha256:<digest>` with your repository name and its 64-character build digest.
 
-For a private image, provide a short-lived read-only token at submission through [registry_auth](../../MANAGED_RUNS.md#credentials). Do not give the GPU write access. Saved logs and debug SSH are disabled when credentials are supplied. Registry privacy does not hide the workload from the GPU host.
+For a private image, provide a short-lived read-only token at submission through [registry_auth](../../MANAGED_RUNS.md#credentials). Do not give the GPU write access. Registry credentials disable debug SSH. Saved logs are off by default. Supported servers can retain redacted logs if you opt in. Registry privacy does not hide the workload from the GPU host.
