@@ -1,8 +1,8 @@
 # Managed Runs API reference
 
-Dorbit Compute SDK 0.2.0a6 · Python 3.11+ · HTTP API 0.7.0 · dev
+Dorbit Compute SDK 0.2.0a7 · Python 3.11+ · HTTP API 0.7.0 · dev
 
-> **Unreleased changes.** Shared queues, GPU groups, 20 commands and four independent leases require a server with queue support. Install this SDK checkout to read logs for task indices 8–19. Check for `command_parallelism` in a standard preview response before using the new options.
+> **Server compatibility.** Shared queues, GPU groups, 20 commands and four independent leases require a server with queue support. Install this SDK checkout to read logs for task indices 8–19. Check for `command_parallelism` in a standard preview response before using the new options.
 
 Use the Python SDK to submit GPU work to the Dorbit dev service and retrieve it later by UUID. This reference covers `Client.runs`, `Run` and SSH `Node`. Direct leases and inference endpoints have separate APIs.
 

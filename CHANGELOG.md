@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.2.0a7
 
 - Queue up to 20 commands on one multi-GPU host. Use `gpus_per_command` to group GPUs and check command concurrency and duration in preview. Requires server support.
 - Read logs for tasks 0–19 and inspect individual command results. Independent jobs can request up to four concurrent leases.
