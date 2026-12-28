@@ -847,7 +847,7 @@ class Runs:
         return self._client._request("GET", "/runs", {200})["runs"]
 
     def list_staging(self):
-        """List temporary provider copies and storage estimates for this account."""
+        """List retained S3 projects, GPU volumes and storage estimates for this account."""
         return self._client._request("GET", "/runs/staging", {200})
 
     def delete_staging(self, staging_id):
@@ -856,7 +856,7 @@ class Runs:
         return self._client._request("DELETE", f"/runs/staging/{key}", {200})
 
     def clear_staging(self):
-        """Revoke this account's provider copies. Physical deletion is asynchronous."""
+        """Revoke this account's retained S3 projects and GPU volumes. Physical deletion is asynchronous."""
         # A transport retry could revoke copies created after the first request.
         return self._client._request("DELETE", "/runs/staging", {200}, retry=False)
 

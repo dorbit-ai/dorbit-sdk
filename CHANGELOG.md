@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Document account-scoped S3 input reuse across Managed Runs, its fixed expiry and the shared deletion API for uploads and provider volumes. Existing multipart clients can reuse matching uploads on supported servers.
+- Show how to interpret estimated input preparation, launch priority and verified GPU cache hits separately.
+
 ## 0.2.0a8
 
 - Save final models and results together with `outputs`. On S3-enabled servers, stream verified downloads, choose retention, retrieve completed GPU pool tasks early and save larger periodic snapshots. Review the [transfer budget and migration guide](MANAGED_OUTPUTS.md) before submitting. Legacy `checkpoint_output` remains available.

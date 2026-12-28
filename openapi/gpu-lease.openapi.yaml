@@ -40,7 +40,7 @@ paths:
   /runs/staging:
     get:
       operationId: listManagedStaging
-      summary: List temporary provider copies for the current account
+      summary: List retained S3 inputs and provider copies for the current account
       responses:
         '200':
           description: Current storage inventory. Revoked copies may still be deleting.
@@ -52,7 +52,7 @@ paths:
           $ref: '#/components/responses/Error'
     delete:
       operationId: clearManagedStaging
-      summary: Revoke all provider copies for this account and queue deletion after GPU cleanup
+      summary: Revoke all staged copies for this account and queue cleanup after active use
       responses:
         '200':
           description: Current storage inventory. Revoked copies may still be deleting.
@@ -1031,7 +1031,7 @@ components:
             type: object
             properties:
               staging_id: {type: string, format: uuid}
-              provider: {type: string}
+              provider: {type: string, description: "s3 for a retained project, vast or runpod for a provider volume."}
               state: {type: string}
               bytes: {type: integer}
               hits: {type: integer}
@@ -1075,14 +1075,14 @@ components:
         staging:
           type: boolean
           default: false
-          description: Try to keep verified large project files near the selected GPU. May fall back to transfer.
+          description: Allow retention of the complete S3 project and eligible large files near the GPU. Reuse is optional. An exact project may reuse a prior S3 upload even when this flag is false.
         staging_retention_seconds:
           type:
           - integer
           - 'null'
           minimum: 60
           maximum: 604800
-          description: Requires staging. Defaults to 86400 seconds from each verified use of that copy.
+          description: Requires staging. Defaults to 86400 seconds. The S3 deadline is fixed at submission and capped by input lifetime. A verified use resets the provider volume deadline.
         project:
           default: false
           title: Project
@@ -1876,6 +1876,7 @@ components:
           type: number
         reused_input_bytes:
           type: integer
+          description: Bytes of project data reused from a previous upload by the same account. Independent of GPU cache hits.
         commands_count:
           type: integer
         debug_seconds:
@@ -1949,6 +1950,10 @@ components:
               type: integer
             available_copies:
               type: integer
+              description: Idle matching provider volumes. Excludes S3 uploads and does not guarantee a hit.
+            s3_max_retention_seconds:
+              type: integer
+              description: Maximum S3 retention for an eligible upload. The actual expiry may be earlier.
             retention_seconds:
               type: integer
             storage_gb_per_copy:
@@ -2136,7 +2141,10 @@ components:
         recent_image_hint: {type: boolean}
         bandwidth_source: {enum: [probe, catalog, fallback]}
         download_mbps: {type: number}
-        input_seconds: {type: number}
+        input_seconds: {type: number, description: Predicted input preparation time for ranking.}
+        local_input_bytes: {type: integer, minimum: 0, description: Potentially reusable bytes on the provider.}
+        transfer_basis: {type: string, description: Source of the input preparation estimate.}
+        saved_candidate: {type: boolean, description: Stable candidate eligible for priority based on an existing copy.}
         ranking_seconds: {type: number, description: Ranking estimate including input transfer. Excludes training setup.}
         initial_launch: {type: boolean}
     LeaseRequest:
@@ -2325,14 +2333,14 @@ components:
         staging:
           type: boolean
           default: false
-          description: Try to keep verified large project files near the selected GPU. May fall back to transfer.
+          description: Allow retention of the complete S3 project and eligible large files near the GPU. Reuse is optional. An exact project may reuse a prior S3 upload even when this flag is false.
         staging_retention_seconds:
           type:
           - integer
           - 'null'
           minimum: 60
           maximum: 604800
-          description: Requires staging. Defaults to 86400 seconds from each verified use of that copy.
+          description: Requires staging. Defaults to 86400 seconds. The S3 deadline is fixed at submission and capped by input lifetime. A verified use resets the provider volume deadline.
         project:
           default: false
           title: Project

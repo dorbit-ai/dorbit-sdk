@@ -116,6 +116,8 @@ values split across streams, derived tokens, filenames, arguments, network
 traffic, artifacts and checkpoints are outside this filter. Never print
 credentials or put them in inputs, images, commands or output files.
 
+On eligible accounts, staging can retain a complete project in S3, including source files. Keep credentials outside the project. A new Run may reuse the same upload even with provider staging off.
+
 Provider staging remains opt-in and account-dependent. Only eligible,
 digest-verified project inputs enter the cache before setup. The GPU encrypts
 chunks with AES-GCM, with a separate key per owner, manifest and volume.

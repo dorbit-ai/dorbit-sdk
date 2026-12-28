@@ -290,3 +290,38 @@ def test_legacy_upload_spans_several_worker_batches(monkeypatch, failure):
         runs.submit("true", inputs={"model": source})
         assert len(seals) == 1
         assert b"".join(parts[i] for i in range(12)) == source
+
+
+def test_retained_project_seals_a_new_run_without_uploading(monkeypatch, tmp_path):
+    data = b"1" * (8 << 20)
+    (tmp_path / "input.bin").write_bytes(data)
+    ids = [uuid4(), uuid4()]
+    events = []
+    manifests = []
+
+    def request(self, method, path, statuses, *, body=None, **kwargs):
+        uid = path.split("/")[2]
+        action = path.split("/")[3:]
+        events.append((uid, method, action))
+        if action == ["input-limits"]:
+            return {"max_bytes": 64 << 30, "part_bytes": _inputs.PART_BYTES, "max_files": 4096}
+        if action == ["prepare"]:
+            manifests.append(body)
+            return {"missing_parts": [1] if uid == str(ids[0]) else []}
+        if action == ["input-parts", "1"]:
+            assert uid == str(ids[0])
+            return {"url": "first"}
+        if action == ["seal-inputs"]:
+            return {"sealed": True}
+        assert not action and method == "PUT" and body["project"]
+        return {"id": uid}
+
+    puts = []
+    monkeypatch.setattr(Client, "_request", request)
+    monkeypatch.setattr(_inputs, "_put", lambda url, digest, block: puts.append((url, len(block))))
+    client = Client("https://example.invalid", "key")
+    for uid in ids:
+        client.runs.submit("true", project=tmp_path, run_id=uid, staging=uid == ids[0])
+        assert events[-2:] == [(str(uid), "POST", ["seal-inputs"]), (str(uid), "PUT", [])]
+    assert len(manifests) == 2 and manifests[0] == manifests[1]
+    assert puts == [("first", len(data))]

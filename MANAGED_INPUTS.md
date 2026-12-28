@@ -24,6 +24,14 @@ python examples/large_inputs.py ./training --submit --run-id "$RUN_ID"
 
 In Python, choose a UUID before submission and persist it outside the project. With automatic IDs the SDK logs the UUID before a large upload. Use `runs.list()` to find abandoned uploads. Cancel them with `runs.get(run_id).cancel()`. If files change, cancel the old Run and submit with a fresh UUID. Never retry uncertain work with a different ID before checking the first Run.
 
+## Use the same inputs in another Run
+
+On an enabled account, submit with `staging=True` and, for example, `staging_retention_seconds=3600`. For a qualifying project, Dorbit can retain the **complete** S3 upload, including code. Files at least 1 MiB each must total at least 32 MiB. Debug sessions skip retention. Keep secrets out of project files.
+
+For another experiment, choose a **new** Run ID. Change the command or hyperparameters while leaving the project and generated inputs identical. The SDK hashes the files again. If Dorbit can still verify the same project's S3 version, the SDK sends no input data. Check `run.status().get("reused_input_bytes", 0)`. A changed file can require a fresh upload. If the files are too large for a GPU volume, the same project can still qualify for S3 reuse. The GPU may still need to fetch the files from S3.
+
+Use `runs.list_staging()["copies"]` to find the `provider="s3"` record and its expiry. A later Run with `staging=False` can read that upload without renewing it. To revoke it and matching GPU volumes, call `runs.delete_staging(staging_id)`. Check the [staging reference](MANAGED_RUNS_REFERENCE.md#provider-staging) for eligibility, deadlines and deletion scope.
+
 ## Limits and billing
 
 | Limit | Value |
@@ -32,8 +40,9 @@ In Python, choose a UUID before submission and persist it outside the project. W
 | File count | 4,096, subject to a 768 KiB compact manifest limit |
 | Path | Up to 256 ASCII letters, digits and `._+/-` characters |
 | Temporary S3 input space | 128 GiB per account |
+| Retained S3 projects | Up to 64 GiB per account within temporary space, subject to availability |
 | Open upload sessions | 4 per account |
-| Unsubmitted S3 upload | 24 hours from creation, including retries |
+| Unsubmitted S3 input | 24 hours. Revoking a retained version limits pending references to 15 more minutes |
 | Local fallback project | 320 MiB, one hour to submit |
 | Older servers | Up to 128 files and 320 MiB per project |
 
@@ -51,10 +60,10 @@ On supported deployments, the SDK concatenates the selected files in manifest or
 
 Each signed grant lasts at most ten minutes. Treat it as a secret until it expires. Cancelling stops new grants. Existing transfers may take time to stop. The SDK and GPU need outbound HTTPS access to S3. They receive no reusable AWS credentials. Dorbit, its storage provider and the selected GPU host must be trusted with your data. The host can read or copy staged files. Optional provider staging has a [separate lifetime and deletion API](MANAGED_RUNS_REFERENCE.md).
 
-Dorbit keeps submitted inputs available through eligible retries and queues their deletion at settlement, including cancellation. New staging must fit within six days of input session creation. Expired uploads release no further grants and cannot be reopened. Storage capacity is released after cleanup checks all versions and incomplete uploads, with a minimum 25-minute grace period for in-flight operations. Cleanup can take longer during outages. Output retention does not extend input storage.
+Dorbit keeps submitted inputs available through eligible retries. Ordinary uploads enter cleanup at settlement, including cancellation. Retained uploads can survive settlement. Cleanup waits for existing borrowers to release their references. New staging must fit within six days of input session creation. Expired uploads release no further grants and cannot be reopened. Storage capacity is released after cleanup checks all versions and incomplete uploads, with a minimum 25-minute grace period for in-flight operations. Cleanup can take longer during outages. Output retention does not extend input storage.
 
 ## HTTP clients
 
 For a new or existing UUID, `GET /runs/{run_id}/input-limits` reports `max_bytes`, `max_files` and `part_bytes` (zero for local storage). Send the ordered `inputs` array to `POST /runs/{run_id}/prepare`. For multipart upload include `part_sha256`, an array of base64-encoded binary SHA-256 checksums. Individual file digests remain lowercase hex. Keep the manifest unchanged across all retries.
 
-For each returned `missing_parts` number, starting at one, call `POST /runs/{run_id}/input-parts/{number}` with `{"sha256": "<base64 checksum>"}`. PUT the raw part to the returned URL with its exact `Content-Length` and `x-amz-checksum-sha256`. Keep the Dorbit bearer key on Dorbit requests only. After all parts succeed, call `POST /runs/{run_id}/seal-inputs`, then `PUT /runs/{run_id}` with `project=true` and the identical file manifest. If prepare returns `missing` instead, follow the legacy file-digest upload protocol. See the [HTTP schema](openapi/gpu-lease.openapi.yaml).
+A retained match can return `missing_parts: []` on a new ID. Skip part uploads and still call `seal-inputs`. For each returned `missing_parts` number, starting at one, call `POST /runs/{run_id}/input-parts/{number}` with `{"sha256": "<base64 checksum>"}`. PUT the raw part to the returned URL with its exact `Content-Length` and `x-amz-checksum-sha256`. Keep the Dorbit bearer key on Dorbit requests only. After all parts succeed, call `POST /runs/{run_id}/seal-inputs`, then `PUT /runs/{run_id}` with `project=true` and the identical file manifest. If prepare returns `missing` instead, follow the legacy file-digest upload protocol. See the [HTTP schema](openapi/gpu-lease.openapi.yaml).

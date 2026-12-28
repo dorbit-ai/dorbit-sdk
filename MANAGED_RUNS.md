@@ -249,7 +249,8 @@ run = runs.submit(run_id=staged_id, **request)
 result = run.wait(timeout=3600)
 print(result["state"], result.get("action"))
 item = (result.get("items") or [{}])[0]
-print(item.get("cache_outcome"), item.get("verified_cache_bytes"))
+print("Skipped client upload", result.get("reused_input_bytes", 0))
+print("GPU cache", item.get("cache_outcome"), item.get("verified_cache_bytes"))
 dataset_id = (item.get("staging") or {}).get("staging_id")
 if dataset_id:
     print(dataset_id, item["staging"]["expires_at"])
@@ -263,7 +264,7 @@ if dataset_id:
     print(pending["copies"])
 ```
 
-All copies of this dataset stop accepting new users immediately. Physical removal follows GPU cleanup. Other datasets stay available. See [provider staging](MANAGED_RUNS_REFERENCE.md#provider-staging) for eligibility, eviction, costs and the separate lifetime of ordinary uploads.
+All copies of this dataset stop accepting new users immediately. Physical removal waits for existing Runs to release their references. Other datasets stay available. See [provider staging](MANAGED_RUNS_REFERENCE.md#provider-staging) for eligibility, eviction, costs and the separate lifetime of ordinary uploads.
 
 ## Limits and cleanup
 
@@ -271,7 +272,7 @@ The local fallback can reuse matching project files on the same account for up t
 
 Check for `command_parallelism` in a preview before using shared queues, more than eight commands or four independent workers. See [server compatibility](MANAGED_RUNS_REFERENCE.md). A compatible server accepts up to 20 commands, 4,096 input files (64 GiB with object storage, subject to a 768 KiB manifest limit) and 64 output selectors. Each selector names a file or a directory ending in `/`. Each job can return up to 512 files across those selectors. Check `max_output_bytes_per_job` in preview. S3 supports up to 64 GiB per job within a 128 GiB Run limit. The inline fallback supports 16 MiB per job. A missing requested output prevents success. Up to 4 unfinished uploads and 8 queued or running requests per account are allowed, subject to shared capacity. Admission checks concurrent spending limits against available credit. Compute places its actual hold before provisioning. Pending cleanup may still consume credits.
 
-Keep a local backup of the project and any generated inputs. Cached files may expire. Unsubmitted S3 uploads expire 24 hours from creation. Local uploads expire after one hour. Dorbit queues deletion of S3 inputs at settlement. Results have their own retention period. Check `outputs_expire_at` and `expires_at` in Unix seconds. After downloading, call `run.retire()` to revoke API access to settled results and queue early deletion. Previously issued S3 URLs can remain valid until expiry or deletion. This is irreversible. The ID remains reserved. For a failed run, `action="retry_new_id"` means the service confirmed no command was dispatched. For `outcome_unknown`, check external side effects before authorizing new work. `cleanup_delayed` indicates operator attention is needed. `charged_usd` is the final Dorbit charge when `billing="settled"`.
+Keep a local backup of the project and any generated inputs. Cached files may expire. New S3 uploads expire 24 hours from creation if never submitted. Revoking a retained upload shortens the deadline for unsubmitted references to at most 15 more minutes. Local uploads expire after one hour. Dorbit queues ordinary S3 inputs for deletion at settlement. With staging enabled, the complete S3 upload can remain available for matching projects. Reuse does not extend the original S3 deadline. Results have their own retention period. Check `outputs_expire_at` and `expires_at` in Unix seconds. After downloading, call `run.retire()` to revoke API access to settled results and queue early deletion. Previously issued S3 URLs can remain valid until expiry or deletion. This is irreversible. The ID remains reserved. For a failed run, `action="retry_new_id"` means the service confirmed no command was dispatched. For `outcome_unknown`, check external side effects before authorizing new work. `cleanup_delayed` indicates operator attention is needed. `charged_usd` is the final Dorbit charge when `billing="settled"`.
 
 ## Credentials
 
