@@ -218,7 +218,8 @@ After reviewing the quote, `run = client.runs.submit(**job)` starts paid work. U
 | `commands` | `list / tuple` | — | 1–20 commands, each in the form above. Each argv has 1–128 strings of up to 8,192 characters each, without NUL. The executable must be nonempty. |
 | `expected_seconds` | `int` | **Required** | 1–86,400 seconds per command. On a shared host, Dorbit multiplies the estimate by `estimated_waves`. Work can continue beyond the estimate. |
 | `timeout_seconds` | `int` | `None` | 1–86,400 seconds from setup through execution per independent job or entire shared pool. Restart downtime counts against the original deadline. Initial provisioning, input staging, output transfer and cleanup are separate. |
-| `max_restarts` | `int` | `0` | Set 1 or 2 for [automatic recovery](MANAGED_RECOVERY.md). Requires one replay-safe command, a periodic `checkpoint`, `clouds=["vast"]` and no SSH debugging. A single command may use multiple GPUs. |
+| `max_restarts` | `int` | `0` | Set 1 or 2 for [automatic recovery](MANAGED_RECOVERY.md). Requires one replay-safe command, `clouds=["vast"]`, no SSH debugging and either a periodic `checkpoint` or `restart_from_scratch=True`. A single command may use multiple GPUs. |
+| `restart_from_scratch` | `bool` | `False` | Allow replay of setup and the entire command from the original inputs. Requires `max_restarts` of 1 or 2. Omit `checkpoint` when using this option. |
 | `max_hourly_usd` | `str` | **Required** | Maximum hourly rate for one lease, e.g. `"1.50"`. For a multi-GPU host budget for all GPUs together. |
 | `max_total_usd` | `str` | **Required** | Aggregate compute spending limit across all jobs and replacement attempts. Both USD limits take positive decimal strings with at most six integer digits and two decimal places. Allow for the lease reservation. |
 | `run_id` | `UUID / str` | `uuid4()` | `submit` only. Save a UUID before sending. Use the same ID and identical inputs and options to retry an interrupted submission. A new ID can start another paid Run. |
@@ -609,6 +610,19 @@ Download the legacy `checkpoint_output` in verified 4 MiB chunks. The same resum
 
 <a id="receipt"></a>
 
+## Run queue
+
+`runs.preview()` and queued `run.status()` receipts include `concurrency` on servers supporting queue reporting. Each count measures Runs, independently of GPUs, commands and launch width. Older servers may omit these fields.
+
+| Fields in `concurrency` | Meaning |
+| --- | --- |
+| `user_running`, `user_limit` | Runs executing under your account and its simultaneous limit (default 4). |
+| `environment_running`, `environment_limit` | All executing Runs and shared simultaneous limit (default 4). Both limits apply. |
+| `user_admitted`, `user_admission_limit` | Your queued, running and cancelling Runs and admission limit (8). |
+| `environment_admitted`, `environment_admission_limit` | The same counts across accounts and admission limit (32). |
+
+Queued receipts report a one-based `queue_position` across all accounts. It is a snapshot. A user already at capacity may be skipped. `wait_reason` can be `user_concurrency_limit`, `environment_concurrency_limit` or `waiting_for_worker`. Preview can also report `user_admission_limit` or `environment_admission_limit`. At the admission limit the API returns HTTP 429 with `run_capacity`. Retry the same ID and unchanged request when capacity becomes available.
+
 ## Receipt · run.status() and run.wait()
 
 | Field | Interpretation |
@@ -640,7 +654,7 @@ The underlying Lease may still report `node_lost` for either case. The provider 
 
 ## Recovery and errors
 
-After dispatch, automatic recovery requires explicit opt-in with `max_restarts`. Dorbit waits for confirmed host loss, cleanup and settlement before acquiring another machine. It restores the last verified snapshot to the same relative path, then reruns setup and the command with `DORBIT_RESTART_COUNT` incremented. Setup must preserve the file. Your program must safely repeat work since the saved step. A second restart requires a new snapshot with different contents. A lost client connection or missing SSH reply alone cannot authorize a replay.
+After dispatch, automatic recovery requires explicit opt-in with `max_restarts`. Dorbit waits for confirmed host loss, cleanup and settlement before acquiring another machine. With `restart_from_scratch=True`, setup and the command run again from the original inputs. With `checkpoint`, Dorbit first restores the last verified snapshot to the same relative path. Both modes increment `DORBIT_RESTART_COUNT`. Setup must preserve the file. Your program must safely repeat work since the saved step. In checkpoint mode a second restart requires a new snapshot with different contents. A lost client connection or missing SSH reply alone cannot authorize a replay. An item can report `infrastructure_reason="host_offline"` when the provider also observed an outage and SSH reconnection repeatedly failed. Its command outcome can still be unknown.
 
 Follow the same Run ID. Status can briefly return to `queued`. The service increments `restart_count` when it authorizes a replacement, even if dispatch fails. Check `restart_blocked` for a reason when recovery is refused. `recovery_not_dispatched` means an earlier attempt already reached dispatch. Verify external effects before retrying. See [recovery requirements and billing](MANAGED_RECOVERY.md).
 

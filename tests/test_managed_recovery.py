@@ -7,7 +7,8 @@ import pytest
 from dorbit import Client
 
 
-def test_preview_and_submit_send_identical_recovery_policy(monkeypatch):
+@pytest.mark.parametrize("scratch", [True, False])
+def test_preview_and_submit_send_identical_recovery_policy(monkeypatch, scratch):
     runs = Client("https://example.invalid", "fixture").runs
     uid = uuid4()
     sent = []
@@ -27,6 +28,9 @@ def test_preview_and_submit_send_identical_recovery_policy(monkeypatch):
         "max_total_usd": "2.50",
         "max_hourly_usd": "1.00",
     }
+    if scratch:
+        job.pop("checkpoint")
+        job["restart_from_scratch"] = True
     runs.preview(**job)
     runs.submit(run_id=uid, **job)
     assert [method for method, _ in sent] == ["POST", "PUT"]
@@ -35,7 +39,7 @@ def test_preview_and_submit_send_identical_recovery_policy(monkeypatch):
             "timeout_seconds",
             "max_restarts",
             "expected_seconds",
-            "checkpoint",
+            "restart_from_scratch" if scratch else "checkpoint",
         ):
             assert body[key] == job[key]
 
@@ -43,6 +47,9 @@ def test_preview_and_submit_send_identical_recovery_policy(monkeypatch):
 @pytest.mark.parametrize(
     "bad",
     [
+        {"restart_from_scratch": True, "max_restarts": 1},
+        {"restart_from_scratch": True, "checkpoint": None},
+        {"restart_from_scratch": "true", "checkpoint": None, "max_restarts": 1},
         {"max_restarts": True},
         {"max_restarts": 3},
         {"max_restarts": 1, "clouds": []},

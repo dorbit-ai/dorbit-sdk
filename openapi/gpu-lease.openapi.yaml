@@ -1063,12 +1063,16 @@ components:
         artifact_protocol:
           type: integer
           const: 1
+        restart_from_scratch:
+          type: boolean
+          default: false
+          description: Allow replay from the beginning. Requires positive max_restarts and no checkpoint.
         max_restarts:
           type: integer
           minimum: 0
           maximum: 2
           default: 0
-          description: Opt into replay-safe single-command Vast recovery from a saved checkpoint.
+          description: Opt into replay-safe single-command Vast recovery with a checkpoint or restart_from_scratch.
         timeout_seconds:
           type: integer
           minimum: 1
@@ -1340,6 +1344,9 @@ components:
       required:
       - state
       properties:
+        infrastructure_reason:
+          type: string
+          description: Provider evidence such as host_offline. The command result can remain unknown.
         state:
           type: string
         log_tail:
@@ -1534,6 +1541,18 @@ components:
         command_limit_seconds:
           type: integer
           minimum: 0
+    ManagedConcurrency:
+      type: object
+      description: Snapshot of simultaneous Runs and admission counts for the caller and environment. Admission includes queued, running and cancelling Runs.
+      properties:
+        user_limit: {type: integer, minimum: 1}
+        user_running: {type: integer, minimum: 0}
+        user_admission_limit: {type: integer, minimum: 1}
+        user_admitted: {type: integer, minimum: 0}
+        environment_limit: {type: integer, minimum: 1}
+        environment_running: {type: integer, minimum: 0}
+        environment_admission_limit: {type: integer, minimum: 1}
+        environment_admitted: {type: integer, minimum: 0}
     ManagedReceipt:
       type: object
       required:
@@ -1548,6 +1567,15 @@ components:
       - outputs_available
       - outputs_expired
       properties:
+        concurrency:
+          $ref: '#/components/schemas/ManagedConcurrency'
+        queue_position:
+          type: integer
+          minimum: 1
+          description: One-based position among queued Runs across accounts. Scheduling may skip a saturated account.
+        wait_reason:
+          type: string
+          description: A queued Run can wait for worker dispatch, user concurrency or environment concurrency.
         id:
           type: string
           format: uuid
@@ -1674,6 +1702,10 @@ components:
           type:
           - integer
           - 'null'
+        restart_from_scratch:
+          type: boolean
+          default: false
+          description: Allow replay from the beginning. Requires positive max_restarts and no checkpoint.
         max_restarts:
           type: integer
           minimum: 0
@@ -1711,6 +1743,8 @@ components:
       - launch_width
       - budget_limited
       properties:
+        concurrency:
+          $ref: '#/components/schemas/ManagedConcurrency'
         staging:
           type: object
           properties:
@@ -1823,7 +1857,7 @@ components:
           description: Lowest hourly price seen when offers would match with a higher hourly cap. A partial inventory is possible.
             No change to budget or placement.
         wait_reason:
-          description: An hourly_cap result means only higher-priced offers were observed under the other placement constraints.
+          description: Can report user or environment concurrency and admission limits. hourly_cap means only higher-priced offers were observed under the other placement constraints.
           type:
           - string
           - 'null'
@@ -1871,6 +1905,10 @@ components:
           type:
           - integer
           - 'null'
+        restart_from_scratch:
+          type: boolean
+          default: false
+          description: Allow replay from the beginning. Requires positive max_restarts and no checkpoint.
         max_restarts:
           type: integer
           minimum: 0
@@ -2179,12 +2217,16 @@ components:
         artifact_protocol:
           type: integer
           const: 1
+        restart_from_scratch:
+          type: boolean
+          default: false
+          description: Allow replay from the beginning. Requires positive max_restarts and no checkpoint.
         max_restarts:
           type: integer
           minimum: 0
           maximum: 2
           default: 0
-          description: Opt into replay-safe single-command Vast recovery from a saved checkpoint.
+          description: Opt into replay-safe single-command Vast recovery with a checkpoint or restart_from_scratch.
         timeout_seconds:
           type: integer
           minimum: 1

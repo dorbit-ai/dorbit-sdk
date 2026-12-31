@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Read per-account and shared Run limits from preview. Queued receipts include the current position and wait reason on updated servers.
+- For one replay-safe Vast command, opt into restarting from the beginning with `restart_from_scratch=True` and `max_restarts`. Checkpoint recovery remains available.
+
 ## 0.2.0a12
 
 - Pause direct GPU rentals and new direct SSH credentials. The SDK rejects direct acquisition and connection attempts locally with `direct_leases_disabled`. Use the original ID to [check or return an existing lease](README.md#existing-leases).
