@@ -1,6 +1,6 @@
 # Managed Runs API reference
 
-Dorbit Compute SDK 0.2.0a11 · Python 3.11+ · HTTP API 0.8.0 · dev
+Dorbit Compute SDK 0.2.0a12 · Python 3.11+ · HTTP API 0.9.0 · dev
 
 > **Server compatibility.** Shared queues, GPU groups, 20 commands and four independent leases require a server with queue support. Install this SDK checkout to read logs for task indices 8–19. Check for `command_parallelism` in a standard preview response before using the new options.
 

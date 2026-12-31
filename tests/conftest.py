@@ -4,13 +4,12 @@ import asyncio
 import json
 import secrets
 import shlex
-import socket
 import sys
 import threading
 from datetime import UTC, datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import asyncssh
 import pytest
@@ -36,82 +35,48 @@ class API:
         self.other_key = secrets.token_hex(24)
         self.leases = {}
         self.requests = []
-        self.expired_ids = set()
-        self.drop_first_put = False
-        self.put_error = None
         self.on_get = lambda lease: None
         self.issue = None
+
+    def existing_lease(self):
+        lease_id = uuid4()
+        self.leases[self.key, str(lease_id)] = {
+            "id": str(lease_id),
+            "state": "queued",
+            "cleanup": "not_required",
+            "expires_at": (datetime.now(UTC) + timedelta(minutes=5)).isoformat(),
+        }
+        return lease_id
 
     def handle(self, handler):
         parts = handler.path.split("/")
         method = handler.command
-        assert parts[1:4] == ["compute", "v1", "leases"]
-        lease_id = str(UUID(parts[4]))
+        assert parts[1:3] == ["compute", "v1"]
+        resource, uid = parts[3], str(UUID(parts[4]))
         suffix = parts[5] if len(parts) == 6 else ""
-        operation = CONTRACT["paths"][
-            "/leases/{lease_id}" + ("/" + suffix if suffix else "")
-        ][method.lower()]
         owner = handler.headers.get("Authorization", "").removeprefix("Bearer ")
         data = json.loads(
             handler.rfile.read(int(handler.headers.get("Content-Length", 0))) or b"null"
         )
-        self.requests.append((method, lease_id, suffix, data))
-        entry = self.leases.get((owner, lease_id))
+        self.requests.append((method, uid, suffix, data))
         if owner not in {self.key, self.other_key}:
             return 401, {"error": {"code": "invalid_api_key", "message": "Invalid key"}}
-        if (owner, lease_id) in self.expired_ids:
-            return 410, {"error": {"code": "lease_gone", "message": "Lease retired"}}
-        if "requestBody" in operation:
-            validate(
-                operation["requestBody"]["content"]["application/json"]["schema"], data
-            )
-        if method == "PUT":
-            if self.put_error and not self.drop_first_put:
-                return self.put_error
-            normalized = json.loads(json.dumps(data))
-            normalized.setdefault("min_disk_gib", 0)
-            if "models" in normalized["gpu"]:
-                normalized["gpu"]["models"].sort()
-            if entry and {k: v for k, v in entry[0].items() if k != "registry_auth"} != {
-                k: v for k, v in normalized.items() if k != "registry_auth"
-            }:
-                return 409, {
-                    "error": {
-                        "code": "lease_spec_conflict",
-                        "message": "Immutable spec",
-                    }
-                }
-            if not entry:
-                lease = {
-                    "id": lease_id,
-                    "state": "queued",
-                    "cleanup": "not_required",
-                    "expires_at": (
-                        datetime.now(UTC) + timedelta(seconds=data["ttl_seconds"])
-                    ).isoformat(),
-                }
-                self.leases[owner, lease_id] = normalized, lease
-                if self.drop_first_put:
-                    self.drop_first_put = False
-                    handler.connection.shutdown(socket.SHUT_RDWR)
-                    return None
-                return 201, lease
-            return 200, entry[1]
-        if not entry:
+        if resource == "runs":
+            assert method == "POST" and suffix == "access"
+            operation = CONTRACT["paths"]["/runs/{run_id}/access"]["post"]
+            validate(operation["requestBody"]["content"]["application/json"]["schema"], data)
+            return 200, self.issue(data["public_key"])
+        assert resource == "leases"
+        lease = self.leases.get((owner, uid))
+        if not lease:
             return 404, {"error": {"code": "not_found", "message": "Unknown lease"}}
-        lease = entry[1]
-        if method == "GET":
+        if method == "GET" and not suffix:
             return self.on_get(lease) or (200, lease)
-        if suffix == "release":
-            if lease["state"] in {"released", "failed"}:
-                return 200, lease
-            lease.update(state="releasing", cleanup="pending", reason="client_release")
-            return 202, lease
-        if lease["state"] != "ready":
-            return 409, {
-                "error": {"code": "lease_not_ready", "message": "Access unavailable"}
-            }
-        return 200, self.issue(data["public_key"])
+        assert method == "POST" and suffix == "release"
+        if lease["state"] in {"released", "failed"}:
+            return 200, lease
+        lease.update(state="releasing", cleanup="pending", reason="client_release")
+        return 202, lease
 
 
 @pytest.fixture
@@ -121,20 +86,14 @@ def api():
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self):
             result = fixture.handle(self)
-            if result is None:
-                return
             status, body = result
-            schema = (
-                "Error"
-                if status >= 400
-                else "Access"
-                if self.path.endswith("/access")
-                else "Lease"
-            )
-            validate({"$ref": "#/components/schemas/" + schema}, body)
+            access = self.path.endswith("/access")
+            if status >= 400 or access:
+                schema = "Error" if status >= 400 else "Access"
+                validate({"$ref": "#/components/schemas/" + schema}, body)
             self.send_response(status)
             self.send_header("Content-Type", "application/json")
-            if schema == "Access":
+            if access:
                 self.send_header("Cache-Control", "no-store")
             self.end_headers()
             self.wfile.write(json.dumps(body).encode())

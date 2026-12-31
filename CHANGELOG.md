@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.0a12
+
+- Pause direct GPU rentals and new direct SSH credentials. The SDK rejects direct acquisition and connection attempts locally with `direct_leases_disabled`. Use the original ID to [check or return an existing lease](README.md#existing-leases).
+- The bundled Compute schema now lists Managed Runs only. Managed Runs debugging and Serving are unchanged.
+
 ## 0.2.0a11
 
 - Remove Hyperstack and SaladCloud from Managed Runs. Direct leases continue to accept only Vast, RunPod and Lambda. Preview and submit now reject unsupported names before sending a request, even if the list includes another valid provider. Existing Runs remain readable by ID.
@@ -55,7 +60,7 @@
 - Submit a GPU job or a group of commands through `Client.runs`. Managed Runs is available to invited users on the development API.
 - Inspect project files locally, preview an estimate, upload inputs and reconnect with the same Run ID. Use the original ID and unchanged inputs for transport retries.
 - Retrieve logs, verified outputs and checkpoints. Request an optional SSH debug window before submission.
-- Run `examples/gpu.py` to inspect direct lease settings. Add `--submit` to request a paid lease.
+- Added the direct lease example, withdrawn in 0.2.0a12.
 - Existing direct Lease and Serving clients keep their APIs and default service URLs. Managed Runs examples select dev explicitly.
 - The direct lease context retries a temporary HTTP error on release once. An unconfirmed release includes the lease ID in the exception notes.
 - The package adds `pathspec` for project file selection. Use Python 3.11 or newer.

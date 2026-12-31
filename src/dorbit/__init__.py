@@ -1,4 +1,4 @@
-"""Dorbit Compute SDK for managed GPU jobs, GPU leases and inference endpoints."""
+"""Dorbit Compute SDK for managed GPU jobs and inference endpoints."""
 
 from .client import (
     Allocation,
