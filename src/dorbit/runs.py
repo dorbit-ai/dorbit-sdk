@@ -146,18 +146,21 @@ def _prepare(
     restarts = options.get("max_restarts", 0)
     if type(restarts) is not int or not 0 <= restarts <= 2:
         raise ValueError("max_restarts must be 0, 1 or 2")
+    scratch = options.get("restart_from_scratch", False)
+    checkpoint = options.get("checkpoint")
+    if type(scratch) is not bool or (scratch and (not restarts or checkpoint)):
+        raise ValueError("restart_from_scratch requires max_restarts and no checkpoint")
     if restarts:
-        checkpoint = options.get("checkpoint")
         if (
             len(commands) != 1
             or options.get("clouds") != ["vast"]
-            or not checkpoint
+            or not (checkpoint or scratch)
             or debug_seconds is not None
         ):
             raise ValueError(
-                "Restarts require one replay-safe command, clouds=['vast'], a checkpoint and no SSH debug"
+                "Restarts require one replay-safe command, clouds=['vast'], a checkpoint or restart_from_scratch, and no SSH debug"
             )
-        if safe_path(checkpoint).startswith((".dorbit-output-", ".dorbit-setup.")):
+        if checkpoint and safe_path(checkpoint).startswith((".dorbit-output-", ".dorbit-setup.")):
             raise ValueError("Reserved restart checkpoint path")
     per_command = options.get("gpus_per_command")
     count = options.get("gpu_count", 1)
@@ -270,7 +273,7 @@ def _prepare(
             f"Missing requirements file {requirements!r}. Include it in project or inputs, "
             "or use setup for a file already in the image."
         )
-    if restarts and any(
+    if restarts and checkpoint and any(
         name == checkpoint
         or name.startswith(checkpoint + "/")
         or checkpoint.startswith(name + "/")
